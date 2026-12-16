@@ -453,9 +453,4 @@ Errors are recorded with `error_code` and `failed_stage` on the document; the ba
 
 ## 8. Verification checklist for M0
 
-1. Document Classify: endpoint, request format, how the four labels are declared, response confidence field.
-2. Information Extract: request schema format, `location_granularity` values and the exact location format for document-level fields **and** for nested array cells; whether a per-field confidence is returned for nested cells.
-3. Document OCR: word-level confidence and bounding box format; coordinate system compared with IE locations (they must be comparable for the grounding check and the highlights).
-4. Billing: whether responses report billed pages; whether any usage/billing query API exists; whether the applied Standard/Enhanced tier is reported in auto mode.
-5. Solar: model name to use, chat endpoint compatibility, whether `usage` token counts are returned.
-6. Dataset: sample the bank-statement images to confirm which fields exist, whether transactions are present, and the meaning of the deposit amount.
+See [api-notes.md](api-notes.md)
