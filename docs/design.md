@@ -1,0 +1,461 @@
+# Upstage Document Intelligence Pipeline — Design Spec
+
+| | |
+|---|---|
+| Status | Draft v0.1 |
+| Last updated | 2026-12-15 |
+| Audience | Implementers (this repo), reviewers |
+
+This document splits the system into features (F1–F9). Each feature lists its goal, behavior, interfaces, data, UI, acceptance criteria, and dependencies, so it can be implemented and reviewed independently. Section 6 maps features to milestones.
+
+Items marked **[VERIFY]** depend on Upstage API details that must be confirmed against the console docs in milestone M0 before code is written against them.
+
+---
+
+## 1. Overview
+
+### 1.1 Problem
+
+Users upload a batch of document images. The system must:
+
+1. Classify each image as `invoice`, `receipt`, `passport`, or `bank_statement`.
+2. For `bank_statement` only, run OCR + information extraction (IE).
+3. Route low-confidence or invalid results to a human reviewer (human-in-the-loop, HITL).
+4. Mask personal information before persisting anything.
+5. Produce a **batch report**: classification results, extraction results, review workload, processing time, API cost, plus a short natural-language summary written by Solar.
+
+### 1.2 Goals
+
+- Use Upstage **Document Classify**, **Document OCR**, **Information Extract**, and **Solar** (report narrative only).
+- Show the *engineering judgment* around the models: confidence gating, independent validation, HITL, idempotent persistence, PII minimization, cost accounting.
+- Everything in the repository is written in English (portfolio use).
+
+### 1.3 Non-goals (v1)
+
+- No account-level analytics (balance summaries, 12-month history summaries). The schema supports them later; no feature is built.
+- No authentication or multi-tenancy.
+- No multi-page PDFs. Inputs are single-page `png` / `jpg` / `jpeg` images.
+- No real-time balance. Extracted `balance` is the value printed on the statement.
+
+### 1.4 Dataset
+
+`nn-auto-bench-ds` (invoice, receipt, passport, bank statement images). Statement-level field semantics (especially `deposit_amount`) are fixed in M0 after inspecting real samples.
+
+---
+
+## 2. Architecture
+
+```
+┌──────────────┐ upload N files ┌────────────────────────────────────────────┐
+│  Frontend    │───────────────▶│ FastAPI                                    │
+│ (React/Vite) │                │  Batch → per-document pipeline (async)     │
+│              │                │                                            │
+│ - Upload     │                │  0. Dedupe by file hash ──▶ DUPLICATE_FILE │
+│ - Dup alerts │                │  1. Upstage Document Classify              │
+│ - Review     │                │     ├ cls_conf < τ_cls → CLASSIFICATION_   │
+│   queue      │◀───────────────│     │   REVIEW (human picks label)         │
+│ - Batch      │  status/report │     ├ non-bank_statement → DONE_UNSUPPORTED│
+│   dashboard  │                │     └ bank_statement ↓                     │
+└──────────────┘                │  2. Upstage OCR (word conf) +              │
+       ▲                        │     Upstage Information Extract            │
+       │ confirm / edit         │     (location_granularity=word)            │
+       └────────────────────────│  3. Confidence Gate + validators           │
+                                │     ├ pass → AUTO_APPROVED                 │
+                                │     └ fail → EXTRACTION_REVIEW (HITL)      │
+                                │  4. Mask PII, HMAC account key,            │
+                                │     idempotent upsert → DB                 │
+                                │                                            │
+                                │  Cross-cutting: usage recorder, timers     │
+                                └──────────────┬─────────────────────────────┘
+                                               │
+                                  Metrics + cost aggregator (SQL)
+                                               │ numbers only
+                                               ▼
+                                        Solar → report narrative
+```
+
+### 2.1 Technology
+
+| Concern | Choice |
+|---|---|
+| Backend | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0 |
+| HTTP client | httpx (async), retry/backoff wrapper |
+| DB | SQLite by default; Postgres-compatible schema |
+| Concurrency | asyncio tasks per document, bounded by `MAX_CONCURRENCY` semaphore; state persisted in DB so a restart can resume |
+| Frontend | React + TypeScript + Vite, React Router, TanStack Query, Recharts |
+| Tests | pytest, respx (HTTP mocking), TypeScript typecheck |
+| Config | `pydantic-settings` + `.env`; rate card in `config/pricing.yaml` |
+
+### 2.2 Document state machine
+
+| State | Meaning | Next states |
+|---|---|---|
+| `UPLOADED` | stored, hashed | `DUPLICATE_FILE`, `CLASSIFYING` |
+| `DUPLICATE_FILE` | same bytes already processed; no API calls made. **Terminal** | — |
+| `CLASSIFYING` | calling Classify | `CLASSIFICATION_REVIEW`, `DONE_UNSUPPORTED`, `EXTRACTING`, `FAILED` |
+| `CLASSIFICATION_REVIEW` | waiting for a human label | `DONE_UNSUPPORTED`, `EXTRACTING` |
+| `DONE_UNSUPPORTED` | final label is not `bank_statement`. **Terminal** | — |
+| `EXTRACTING` | OCR + IE + gate | `AUTO_APPROVED`, `EXTRACTION_REVIEW`, `FAILED` |
+| `EXTRACTION_REVIEW` | waiting for human confirmation | `CONFIRMED`, `DISCARDED_DUPLICATE` |
+| `AUTO_APPROVED` / `CONFIRMED` | accepted without / with human review | `STORED`, `FAILED` |
+| `STORED` | masked data persisted. **Terminal** | — |
+| `DISCARDED_DUPLICATE` | reviewer discarded a content duplicate. **Terminal** | — |
+| `FAILED` | unrecoverable after retries; `failed_stage` recorded | `CLASSIFYING`, `EXTRACTING` (manual retry resumes at the failed stage) |
+
+Transitions are enforced in `pipeline/states.py`.
+
+---
+
+## 3. Data model
+
+PII rule: **raw owner name and raw account number never reach the database or logs.** Raw extraction output lives in the temporary blob store (same TTL as the image) and is deleted when the document reaches a terminal state.
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `batches` | `id`, `created_at`, `name` | one upload session |
+| `documents` | `id`, `batch_id`, `filename`, `file_sha256` (indexed), `status`, `failed_stage`, `cls_label_model`, `cls_confidence`, `cls_label_final`, `cls_label_source` (`model`/`human`), `account_id` (nullable), `duplicate_kind` (nullable: `file`/`content_full`/`content_partial`), `duplicate_of_document_id` (nullable), `rows_inserted`, `rows_skipped_duplicate`, `blob_path`, `blob_expires_at`, `error_code`, `created_at`, `updated_at` | duplicate documents are kept as rows so reports can count them |
+| `extracted_fields` | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | PII fields store the **masked** value only |
+| `review_tasks` | `id`, `document_id`, `kind` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and kind |
+| `accounts` | `id`, `account_key` (UNIQUE), `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | `account_key` = HMAC of normalized account number (F6) |
+| `transactions` | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit` (NOT NULL, default 0), `credit` (NOT NULL, default 0), `balance` (nullable), `row_index`, `txn_fingerprint`; **UNIQUE(`account_id`, `txn_fingerprint`)** | fingerprint instead of a raw multi-column unique key, because SQL treats NULLs as distinct and would let duplicates through |
+| `api_calls` | `id`, `document_id`, `batch_id`, `provider`, `endpoint`, `mode`, `attempt`, `status`, `http_status`, `latency_ms`, `pages_billed`, `input_tokens`, `output_tokens`, `est_cost_usd`, `est_cost_usd_max`, `pricing_version`, `created_at` | one row per attempt, including retries and failures |
+| `processing_events` | `id`, `document_id`, `stage`, `status`, `started_at`, `finished_at`, `duration_ms`, `detail_json` | stage-level timing (machine time only) |
+
+---
+
+## 4. Features
+
+### F1 — Batch upload and duplicate detection
+
+**Goal.** Accept a batch of images, never process or store the same statement twice, and tell the user clearly when a duplicate is detected.
+
+**Behavior.**
+
+1. `POST /api/batches` creates a batch; `POST /api/batches/{id}/documents` accepts multiple files (`png`, `jpg`, `jpeg`; max 10 MB each; max 50 files per batch).
+2. **Level 1 — file duplicate (before any API call).** Compute `file_sha256`. If a document with the same hash exists in a non-failed state (anything except `FAILED`, `DUPLICATE_FILE`, `DISCARDED_DUPLICATE`), create the new document as `DUPLICATE_FILE` with `duplicate_of_document_id` set. No Upstage call is made. The saved cost is the matched document's recorded `est_cost_usd` total and is reported in F9.
+3. **Level 2 — content duplicate (different image, same statement).**
+   - *Preliminary check* after extraction: compute the `account_key` and transaction fingerprints from the extracted values and compare with stored transactions. Result is advisory (the account number may still be corrected in review).
+   - *Authoritative check* at persist (F7): `INSERT ... ON CONFLICT DO NOTHING` on `UNIQUE(account_id, txn_fingerprint)`. Inserted vs. skipped counts are written to the document.
+   - Classification: all rows existing → `content_full`; some → `content_partial`.
+4. A reviewer can **discard** a `content_full` duplicate during extraction review (`DISCARDED_DUPLICATE`).
+
+**Upload response contract.**
+
+```json
+{
+  "batch_id": "b_123",
+  "documents": [
+    {
+      "id": "d_1",
+      "filename": "stmt_a.png",
+      "status": "CLASSIFYING",
+      "duplicate": null
+    },
+    {
+      "id": "d_2",
+      "filename": "stmt_a_copy.png",
+      "status": "DUPLICATE_FILE",
+      "duplicate": {
+        "kind": "file",
+        "matched_document_id": "d_1",
+        "matched_batch_id": "b_120",
+        "matched_filename": "stmt_a.png",
+        "matched_at": "2026-12-15T03:31:16Z",
+        "overlap": null,
+        "cost_saved_usd": 0.044
+      }
+    }
+  ]
+}
+```
+
+Content duplicates are detected later; the same `duplicate` object is returned by `GET /api/documents/{id}` with `kind` = `content_full` or `content_partial` and `overlap = {total, existing, new}`.
+
+**UI — duplicate alert (`DuplicateAlert`).**
+
+| Situation | Where it appears | Message (English) | Actions |
+|---|---|---|---|
+| File duplicate | toast on upload + persistent banner on the document row | “`{filename}` was already uploaded on {date} (batch {id}). It was skipped, so no API cost was incurred.” | View original · Dismiss |
+| Content duplicate, all rows exist | banner on the review page and the document row | “All {total} transactions in this statement already exist for this account. Nothing new will be added.” | Discard document · Continue anyway |
+| Content duplicate, partial | banner on the review page and the document row | “{existing} of {total} transactions already exist. Only {new} new rows will be added.” | Continue |
+
+Alerts use `role="alert"`, remain visible until dismissed, and are counted in the batch report.
+
+**Acceptance criteria.**
+
+- Uploading the same file twice (same or different batch) creates no new `transactions` rows and makes no Upstage calls for the second upload.
+- Uploading a different image of the same statement adds zero or only the missing rows.
+- The UI shows the matching alert for each of the three situations.
+- Duplicate documents are excluded from API/processing success-rate denominators and listed separately in the report.
+
+**Tests.** Hash match across batches; hash match against a `FAILED` original (must be allowed to reprocess); concurrent upload of the same file in one request; fingerprint stability (whitespace/case in `description`, `None` vs. `0` for debit/credit); partial overlap counts.
+
+**Depends on.** F7 (idempotent persist), F8 (cost-saved lookup).
+
+---
+
+### F2 — Document classification
+
+**Goal.** Label every non-duplicate image with one of four categories and route uncertain results to a human.
+
+**Behavior.**
+
+- Call Upstage Document Classify with the four labels **[VERIFY request/response shape and how custom labels are declared]**.
+- Persist `cls_label_model` and `cls_confidence`.
+- If `cls_confidence < τ_cls` → create a `classification` review task and set `CLASSIFICATION_REVIEW`.
+- Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
+- Final label `bank_statement` → continue to F3; any other label → `DONE_UNSUPPORTED` (tagged, no OCR/IE call, which saves cost).
+- A human-assigned label sets `cls_label_source = human` and resumes the pipeline.
+
+**Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
+
+**Acceptance criteria.** Labels outside the four categories are mapped to an `other`-style failure and sent to review; threshold boundary behavior is tested (`==` τ passes); human relabeling to `bank_statement` triggers extraction exactly once.
+
+**Depends on.** F1. **Used by.** F3, F5, F9.
+
+---
+
+### F3 — OCR and information extraction
+
+**Goal.** Produce structured bank-statement data with per-field confidence and word-level locations.
+
+**Extraction schema** (`domain/bank_statement.py`):
+
+| Field | Type | PII | Required (default) |
+|---|---|---|---|
+| `owner_name` | string | yes | yes |
+| `account_number` | string (the statement owner's own account) | yes | yes |
+| `balance` | decimal (printed statement balance) | no | yes |
+| `deposit_amount` | decimal | no | no — semantics fixed in M0 **[VERIFY]** |
+| `bank_name` | string | no | no (used only if enabled for the account key) |
+| `transactions[]` | `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
+
+**Behavior.**
+
+1. Call Upstage OCR → words with text, confidence, bounding box.
+2. Call Upstage Information Extract with the schema and `location_granularity=word` **[VERIFY response structure, especially locations for nested `transactions[]` cells]**.
+3. Build a normalized `ExtractionResult`: for every field/cell, `value`, `ie_confidence`, word bounding boxes.
+4. Store raw result in the blob store; store masked/non-PII values and confidences in `extracted_fields`.
+
+**Interfaces.** `clients/upstage_ocr.py`, `clients/upstage_extract.py`, `pipeline/steps/extract.py`.
+
+**Acceptance criteria.** A recorded sample response (fixture) is parsed into `ExtractionResult` including bounding boxes; missing optional fields do not fail the call; both API calls write `api_calls` rows.
+
+**Depends on.** F2, F8. **Used by.** F4.
+
+---
+
+### F4 — Confidence gate and validation
+
+**Goal.** Decide automatically whether an extraction can be accepted, using signals that do not all come from the same model.
+
+**Rule.** A field or transaction cell `needs_review` if any of:
+
+1. `ie_confidence < τ_ie`
+2. matched OCR word confidence `< τ_ocr`
+3. **grounding mismatch** — the extracted value does not match the OCR text inside its bounding box (after normalization)
+4. format validation failure (account number format, amount parseable and non-negative, valid date, non-empty name)
+5. required field missing
+6. **running-balance mismatch** — for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+
+A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
+
+**Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ie = 0.90`, `τ_ocr = 0.85`.
+
+**Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format checks, `reconcile_running_balance`), `pipeline/steps/gate.py`.
+
+**Acceptance criteria.** Each rule has a unit test; the gate returns reasons per field; reconciliation handles both orderings and missing balances.
+
+**Depends on.** F3. **Used by.** F5, F9.
+
+---
+
+### F5 — Human-in-the-loop review
+
+**Goal.** Let a person resolve exactly the items the system is unsure about, with minimal effort.
+
+**Review queue.** `GET /api/review/tasks?kind=&status=&batch_id=` lists tasks; the UI filters by kind.
+
+**Classification review page.** Image on the left, the four labels as buttons on the right, model label + confidence displayed. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`).
+
+**Extraction review page.**
+
+- Left: the original image with **word-level highlights** for items with `needs_review`, colored by reason; clicking a field scrolls/zooms to its box.
+- Right: editable form for document-level fields; below it a **transaction table** where low-confidence or mismatching cells are highlighted per cell (fallback: per row if cell locations are unavailable).
+- Each field shows the model value, confidence badges, and the reasons.
+- Duplicate banner (F1) is shown at the top when a preliminary duplicate was found.
+- Actions: **Confirm** (`POST /api/review/tasks/{id}/extraction`, body = full corrected values + `confirm: true`) and **Discard** (content-duplicate only).
+- The server re-runs F4 validators on submitted values; the reviewer cannot confirm values that fail format validation.
+- Edited fields set `human_edited = true`; these feed the field correction rate (F9).
+
+**Acceptance criteria.** Reviewer can resolve a task using only keyboard and mouse; confirmed values replace model values before persistence; resolved tasks disappear from the pending queue; refresh does not lose state.
+
+**Depends on.** F2, F4. **Used by.** F7, F9.
+
+---
+
+### F6 — PII masking and account key
+
+**Goal.** Persist only masked PII, but still be able to group transactions by account.
+
+- **Masking** (`privacy/masking.py`): names keep the first character (and last for 3+ character Hangul names), e.g. `홍길동 → 홍*동`, `John Smith → J*** S****`; account numbers keep the last 4 alphanumeric characters and preserve separators, e.g. `123-456-789012 → ***-***-**9012`.
+- **Account key** (`privacy/account_key.py`): `HMAC-SHA256(secret, normalize(account_number))`, hex-encoded. Normalization strips whitespace, `-`, `.` and uppercases. Bank name is excluded by default (extraction may miss it, which would split one account into two keys); enable only if the dataset shows cross-bank collisions.
+- This is a **keyed one-way hash**, not encryption: it is a pseudonymous join key and the raw number cannot be recovered from the database.
+- `hmac_key_version` is stored per account to allow rotation (re-keying requires the raw number, so rotation applies to new data only; documented limitation).
+- No PII in logs; the Solar prompt contains aggregate numbers only.
+- Raw values and images are deleted by TTL or on terminal state (F7/F8 blob store).
+- Production note (ADR): a real system would use envelope encryption with a KMS and/or tokenization for stored PII; this project minimizes retention instead.
+
+**Acceptance criteria.** Key is stable across formatting differences and changes with the secret; empty input raises; masks are deterministic; a test scans DB rows and log output for raw values after an end-to-end run.
+
+---
+
+### F7 — Persistence and idempotency
+
+**Goal.** Store confirmed data safely and make re-runs harmless.
+
+- Upsert `accounts` by `account_key`.
+- Insert `transactions` with `ON CONFLICT DO NOTHING` on `(account_id, txn_fingerprint)`. Fingerprint = SHA-256 of `date | normalized description | debit | credit | balance`, where description is case-folded with collapsed whitespace and `None` debit/credit equals `0`. Including the running balance keeps two legitimate identical same-day purchases distinct.
+- Write `rows_inserted` / `rows_skipped_duplicate` and the final `duplicate_kind` to the document.
+- Persist and status change happen in one DB transaction; a failure leaves the document in `FAILED` with `failed_stage = persist`.
+- Delete the raw blob and image when the document becomes terminal (or on TTL expiry via a periodic cleanup).
+
+**Acceptance criteria.** Persisting the same confirmed result twice inserts 0 rows the second time; counts are correct; blob is removed after `STORED`.
+
+**Depends on.** F5, F6. **Used by.** F1 (authoritative duplicate check), F9.
+
+---
+
+### F8 — Usage recording, timing, and cost
+
+**Goal.** Make cost and latency measurable per call, per stage, and per batch.
+
+- Every external call goes through a wrapper that writes one `api_calls` row per attempt (including failures and retries).
+- **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`.
+- **Cost.** No public usage/billing query API was found when this spec was written **[VERIFY in console docs]**, so cost is a **proxy**: `pages_billed × per-page rate` for Document AI, and `tokens × per-token rate` for Solar.
+  - Rates come from `config/pricing.yaml` with `version`, `source_url`, and an as-of date. Rates in the repo were copied from the public price page and must be re-verified before reporting.
+  - `pages_billed` comes from the response if present, else from the input page count.
+  - If a call uses an automatic Standard/Enhanced mode and the applied tier is not reported, store `est_cost_usd` (Standard) and `est_cost_usd_max` (Enhanced) and display a range labeled *estimated*.
+- `CostProvider` interface with `ProxyCostProvider` now; an `UpstageBillingProvider` can be added later and used to reconcile against the proxy.
+- `stage_timer` records `processing_events` (machine time only; human waiting time is tracked separately via review task timestamps).
+
+**Acceptance criteria.** Retried calls produce multiple rows; a failed call still records latency and status; cost totals for a fixture batch equal hand-computed values; changing `pricing.yaml` changes new estimates without altering stored ones (each row keeps `pricing_version`).
+
+---
+
+### F9 — Batch report and dashboard
+
+**Goal.** Summarize a batch: what was processed, how well, how much human work was needed, how long it took, and what it cost.
+
+**Metrics** (all computed in SQL/Python, never by the LLM). Duplicate documents (`DUPLICATE_FILE`) are excluded from the denominators below and counted separately.
+
+| Area | Metric | Definition |
+|---|---|---|
+| Overview | documents, duplicates | counts by `duplicate_kind`; `cost_saved_by_dedupe` = sum of matched documents' cost |
+| Classification | category share | final label distribution over the four categories |
+| | **API success rate** | classify calls without error / classify calls |
+| | **Processing success rate** | API-successful documents with `cls_confidence ≥ τ_cls` / API-successful documents |
+| | review needed | classification tasks created (pending / resolved) |
+| Extraction | **API success rate** | OCR + IE calls without error / calls |
+| | **Processing success rate** | documents that passed the gate without review / documents with successful extraction calls |
+| | review needed | extraction tasks created (pending / resolved) |
+| | **Field correction rate** | (a) human-edited fields / fields shown in review; (b) human-edited fields / all extracted fields; breakdown per field |
+| Overall | final success rate | (auto-approved + human-confirmed) / non-duplicate documents |
+| Time | processing time | per stage and end-to-end: mean, p50, p95 (machine time); `review_turnaround` reported separately |
+| Cost | total, per document | estimated (range when applicable), `pricing_version` shown |
+| | per stage | classify / OCR / IE / Solar |
+| | **cost per successful document** | total cost (including retries and failures) / final successes |
+| | **classification-gating savings** | non-bank documents × (OCR + IE unit cost) |
+
+Pending vs. resolved review counts are shown separately so the report can be viewed while review is in progress.
+
+**Narrative.** After metrics are computed, send **numbers only** (no filenames, no PII) to Solar using `reporting/prompts/batch_report_v1.md`. The model writes a short summary: overview, notable findings (e.g., which fields drive review), and suggestions (e.g., threshold tuning). The report page always shows the deterministic numbers; the narrative is optional and regenerable (`POST /api/batches/{id}/report/narrative`). If Solar fails, the report still renders.
+
+**Dashboard.** Category share chart, API-vs-processing success funnel, review funnel (auto / reviewed-confirmed / pending), latency breakdown, cost breakdown, duplicate counts, narrative panel.
+
+**Acceptance criteria.** Metrics for a fixture batch match hand-computed expectations; denominators exclude duplicates; narrative generation failure does not break the report endpoint; no PII in the Solar request (asserted in a test).
+
+**Depends on.** F1–F8.
+
+---
+
+## 5. Cross-cutting
+
+### 5.1 API summary
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | liveness |
+| POST | `/api/batches` | create batch |
+| POST | `/api/batches/{id}/documents` | upload files (F1) |
+| GET | `/api/batches/{id}` | batch status and counters |
+| GET | `/api/documents/{id}` | document detail incl. `duplicate` info |
+| GET | `/api/documents/{id}/image` | image (until TTL) |
+| POST | `/api/documents/{id}/retry` | resume a `FAILED` document |
+| GET | `/api/review/tasks` | review queue (F5) |
+| GET | `/api/review/tasks/{id}` | task detail with fields, boxes, reasons |
+| POST | `/api/review/tasks/{id}/classification` | resolve classification review |
+| POST | `/api/review/tasks/{id}/extraction` | confirm or discard extraction review |
+| GET | `/api/batches/{id}/report` | metrics + cost (F9) |
+| POST | `/api/batches/{id}/report/narrative` | (re)generate Solar narrative |
+
+### 5.2 Configuration
+
+| Variable | Purpose |
+|---|---|
+| `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
+| `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
+| `TAU_CLS`, `TAU_IE`, `TAU_OCR` | thresholds |
+| `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |
+| `DATABASE_URL`, `BLOB_DIR`, `BLOB_TTL_HOURS` | storage |
+| `MAX_CONCURRENCY` | parallel documents |
+| `PRICING_PATH` | rate card |
+
+### 5.3 Error handling
+
+Errors are recorded with `error_code` and `failed_stage` on the document; the batch continues with other documents. `FAILED` documents count against API success rates and can be retried manually.
+
+### 5.4 Testing and evaluation
+
+- **Unit:** masking, account key, fingerprint, reconciliation, gate rules, state transitions, cost math.
+- **Integration (mocked HTTP with recorded fixtures):** full pipeline for bank statement, non-bank document, low-confidence classification, failing validation, duplicate file, partial content duplicate.
+- **Evals (`evals/`, real API):** classification accuracy per category; extraction accuracy per field vs. ground truth if available; a sweep of τ values plotting *review rate vs. false-pass rate*; cost per correct document.
+- **Privacy test:** after an end-to-end run, scan DB and logs for raw names/account numbers.
+
+---
+
+## 6. Milestones
+
+| # | Milestone | Features | Exit criteria |
+|---|---|---|---|
+| M0 | API and data verification | — | Resolve every **[VERIFY]** item (§8); save real response fixtures; pick `deposit_amount` semantics; decide `bank_name` usage |
+| M1 | Skeleton, upload, dedupe | F1 (file level) | Batch upload works; duplicate file alert end-to-end with no API call |
+| M2 | Classification and review | F2, F5 (classification) | Low-confidence documents reach the queue and resume after labeling |
+| M3 | Extraction and gate | F3, F4 | Fixture-based extraction and all gate rules tested |
+| M4 | Extraction review UI | F5 (extraction) | Highlights, edit, confirm, discard working on real samples |
+| M5 | Persistence, masking, content dedupe | F6, F7, F1 (content level) | Re-upload adds zero rows; privacy scan test passes |
+| M6 | Usage and cost | F8 | `api_calls` complete; cost totals verified against hand calculation |
+| M7 | Report and dashboard | F9 | Metrics, charts, Solar narrative with graceful fallback |
+| M8 | Evals and polish | — | Threshold sweep results in README, demo GIF, limitations section |
+
+---
+
+## 7. Risks and limitations
+
+- **Transaction descriptions may contain personal names** (counterparties). v1 stores them as extracted; an optional regex/NER masking pass is a documented extension.
+- **No authentication:** anyone with network access to the app can see all batches. Acceptable for a demo; stated in the README.
+- **Cost is an estimate** until a billing source is available; Standard/Enhanced auto mode can only be bounded as a range if the tier is not reported.
+- **HMAC key rotation** cannot re-key historical accounts (raw numbers are not retained).
+- **Single-page images only**; multi-page PDFs are future work.
+- **Pricing and model lineup change over time**; `pricing.yaml` carries an as-of date and version for that reason.
+
+---
+
+## 8. Verification checklist for M0
+
+1. Document Classify: endpoint, request format, how the four labels are declared, response confidence field.
+2. Information Extract: request schema format, `location_granularity` values and the exact location format for document-level fields **and** for nested array cells; whether a per-field confidence is returned for nested cells.
+3. Document OCR: word-level confidence and bounding box format; coordinate system compared with IE locations (they must be comparable for the grounding check and the highlights).
+4. Billing: whether responses report billed pages; whether any usage/billing query API exists; whether the applied Standard/Enhanced tier is reported in auto mode.
+5. Solar: model name to use, chat endpoint compatibility, whether `usage` token counts are returned.
+6. Dataset: sample the bank-statement images to confirm which fields exist, whether transactions are present, and the meaning of the deposit amount.

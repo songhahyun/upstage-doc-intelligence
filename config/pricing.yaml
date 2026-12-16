@@ -1,0 +1,26 @@
+# Rate card used by the cost proxy (docs/design.md, F8).
+# Rates were copied from the public price page on the as_of date and exclude VAT.
+# Re-verify before relying on cost reports; bump `version` whenever a rate changes.
+version: "2026-12-15"
+as_of: "2026-12-15"
+currency: USD
+source_url: https://www.upstage.ai/pricing/api
+document_ai:
+  document_ocr:
+    unit: page
+    rate: 0.0015
+  document_classify:
+    unit: page
+    rate: 0.004
+  information_extract:
+    standard:
+      unit: page
+      rate: 0.04
+    enhanced:
+      unit: page
+      rate: 0.06
+solar:
+  # Fill in for the model you choose (see SOLAR_MODEL).
+  model: ""
+  input_per_1m_tokens: null
+  output_per_1m_tokens: null
