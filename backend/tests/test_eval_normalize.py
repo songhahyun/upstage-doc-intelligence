@@ -1,0 +1,82 @@
+from decimal import Decimal
+
+import pytest
+
+from docflow.evals.normalize import (
+    amounts_equal,
+    normalize_account,
+    normalize_amount,
+    normalize_date,
+    normalize_name,
+    normalize_text,
+    similarity,
+)
+
+
+@pytest.mark.parametrize(
+    ("printed", "expected"),
+    [
+        ("€ 3,000,000,000.00", "3000000000.00"),
+        ("3.240.000.000.00", "3240000000.00"),  # dots as thousands separators
+        ("502.941.139", "502941139"),
+        ("60.000.00", "60000.00"),  # HSBC sample: two trailing digits are the fraction
+        ("30,600,421.", "30600421"),  # stray trailing separator
+        ("71.00(S)", "71.00"),  # tax marker on a receipt
+        ("$ 5,000", "5000"),
+        ("1.234,56", "1234.56"),
+        ("-12.50", "-12.50"),
+        ("(12.50)", "-12.50"),
+        (1995000000, "1995000000"),
+        (12.5, "12.5"),
+    ],
+)
+def test_normalize_amount(printed, expected):
+    assert Decimal(normalize_amount(printed)) == Decimal(expected)
+
+
+@pytest.mark.parametrize("value", [None, "", "  ", "n/a", "-"])
+def test_normalize_amount_empty(value):
+    assert normalize_amount(value) is None
+
+
+def test_amounts_equal_ignores_format_and_scale():
+    assert amounts_equal("3,100,000,000.00", 3100000000)
+    assert amounts_equal(None, "")
+    assert not amounts_equal("100", None)
+
+
+@pytest.mark.parametrize(
+    ("printed", "expected"),
+    [
+        ("11 Jan 13", "2013-01-11"),
+        ("08 May13", "2013-05-08"),
+        ("13 Sept 13", "2013-09-13"),
+        ("07th February 2014", "2014-02-07"),
+        ("August 26 , 1994", "1994-08-26"),
+        ("2018-01-05", "2018-01-05"),
+        ("03/07/1978", "1978-07-03"),
+        ("1 Sept.", "--09-01"),
+        ("--09-01", "--09-01"),
+    ],
+)
+def test_normalize_date(printed, expected):
+    assert normalize_date(printed) == expected
+
+
+def test_normalize_date_monthfirst_and_garbage():
+    assert normalize_date("03/07/1978", dayfirst=False) == "1978-03-07"
+    assert normalize_date("Balance B/F") is None
+    assert normalize_date("31/02/2020") == "2020-02-31" or normalize_date("31/02/2020") is None
+
+
+def test_text_and_name():
+    assert normalize_text("AL - FARSI ") == normalize_text("al-farsi")
+    assert normalize_name("Mr. Nikolaou Iakovos") == "nikolaou iakovos"
+    assert normalize_account("IDLGB225278 / 00990274") == "IDLGB22527800990274"
+
+
+def test_similarity():
+    assert similarity("iakovos", "iakovos") == 1.0
+    assert similarity("iakovos", "lakovos") == pytest.approx(1 - 1 / 7)
+    assert similarity(None, None) == 1.0
+    assert similarity("a", None) == 0.0

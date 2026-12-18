@@ -6,3 +6,16 @@ Planned outputs (see docs/design.md, section 5.4):
 - extraction accuracy per field (if ground truth is available)
 - threshold sweep: review rate vs. false-pass rate
 - cost per correct document
+
+## Extraction and classification scoring
+
+Ground-truth rules and the file format: [LABELING.md](LABELING.md).
+
+```bash
+# from the repo root, with the backend venv
+python scripts/draft_ground_truth.py --metadata <metadata.jsonl>   # 1. draft, then check by hand
+python scripts/run_eval.py --run-id <name>                         # 2. call the APIs (paid)
+python scripts/score_eval.py --pred data/eval_runs/<name>/pred     # 3. score (offline, repeatable)
+```
+
+Scoring code: `backend/src/docflow/evals/` (`normalize.py`, `scoring.py`), tested in `backend/tests/test_eval_*.py`.

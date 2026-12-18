@@ -1,0 +1,138 @@
+import copy
+
+from docflow.evals.scoring import (
+    aggregate,
+    align_rows,
+    document_details,
+    score_document,
+    to_markdown,
+)
+
+GT = {
+    "image": "s.jpg",
+    "category": "bank_statement",
+    "fields": {
+        "owner_name": "Nikolaou Iakovos",
+        "account_number": "35127972",
+        "bank_name": None,
+        "balance": "300.00",
+        "deposit_amount": "150.00",
+    },
+    "transactions": [
+        {"date": "2013-01-18", "description": "Received from IBM", "debit": None,
+         "credit": "100.00", "balance": "200.00"},
+        {"date": "--02-14", "description": "Payment to NatWest", "debit": "50.00",
+         "credit": None, "balance": "150.00"},
+        {"date": "2013-03-21", "description": "Received from Microsoft", "debit": None,
+         "credit": "150.00", "balance": "300.00"},
+    ],
+}
+
+
+def _pred(**changes):
+    pred = copy.deepcopy(GT)
+    pred.update(changes)
+    return pred
+
+
+def test_perfect_prediction_with_printed_formats():
+    pred = _pred(
+        fields={"owner_name": "Mr. NIKOLAOU IAKOVOS", "account_number": "3512 7972",
+                "balance": "€ 300", "deposit_amount": 150},
+        transactions=[
+            {"date": "18 Jan 13", "description": "Received from IBM", "credit": "100",
+             "balance": "200"},
+            {"date": "14 Feb 2013", "description": "Payment to NatWest", "debit": "50",
+             "balance": "150"},  # a guessed year is fine when none is printed
+            {"date": "21/03/2013", "description": "Received from Microsoft", "credit": "150",
+             "balance": "300"},
+        ],
+    )
+    result = score_document(GT, pred)
+    assert result.category_correct
+    assert all(f.correct for f in result.fields)
+    assert result.transactions.pairs == [(0, 0), (1, 1), (2, 2)]
+    assert all(c.correct for c in result.transactions.cells)
+
+
+def test_hallucinated_null_field_is_wrong():
+    pred = _pred(fields={**GT["fields"], "bank_name": "HSBC"})
+    wrong = [f.path for f in score_document(GT, pred).fields if not f.correct]
+    assert wrong == ["bank_name"]
+
+
+def test_missing_and_extra_rows():
+    extra = {"date": "2013-02-01", "description": "Fee", "debit": "1", "balance": "199"}
+    pred = _pred(transactions=[GT["transactions"][0], extra, GT["transactions"][2]])
+    tx = score_document(GT, pred).transactions
+    assert tx.pairs == [(0, 0), (2, 2)]
+    report = aggregate([score_document(GT, pred)])["transactions"]
+    assert report["row_precision"] == round(2 / 3, 4)
+    assert report["row_recall"] == round(2 / 3, 4)
+
+
+def test_reversed_prediction_order_is_aligned():
+    pred_rows = list(reversed(GT["transactions"]))
+    assert align_rows(GT["transactions"], pred_rows) == [(0, 2), (1, 1), (2, 0)]
+
+
+def test_misclassified_statement_scores_fields_as_missing():
+    result = score_document(GT, {"image": "s.jpg", "category": "invoice"})
+    assert not result.category_correct
+    assert not any(f.correct for f in result.fields if f.gt is not None)
+    assert result.transactions.pairs == []
+
+
+def test_non_statement_scores_classification_only():
+    gt = {"image": "r.png", "category": "receipt"}
+    result = score_document(gt, {"image": "r.png", "category": "receipt"})
+    assert result.category_correct and result.fields == [] and result.transactions is None
+
+
+def test_gate_metrics():
+    pred = _pred(fields={**GT["fields"], "balance": "999", "deposit_amount": "1"},
+                 needs_review=["balance", "owner_name"])
+    gate = aggregate([score_document(GT, pred)])["gate"]
+    assert gate["caught_errors"] == 1  # balance: wrong and flagged
+    assert gate["false_pass"] == 1  # deposit_amount: wrong and not flagged
+    assert gate["unneeded_review"] == 1  # owner_name: right but flagged
+
+
+def test_report_rendering():
+    results = [
+        score_document(GT, _pred()),
+        score_document({"image": "p.jpg", "category": "passport"},
+                       {"image": "p.jpg", "category": "others"}),
+    ]
+    report = aggregate(results)
+    assert report["classification"]["accuracy"] == 0.5
+    assert report["classification"]["confusion"]["passport"] == {"others": 1}
+    assert "## Transactions" in to_markdown(report)
+    assert document_details(results[0])["wrong"] == []
+
+
+def test_quality_slices_keep_flagged_documents_in_all():
+    dirty = {**copy.deepcopy(GT), "image": "d.jpg",
+             "meta": {"quality_flags": ["balance_mismatch"], "expected_review": True}}
+    wrong = _pred(image="d.jpg", fields={**GT["fields"], "balance": "1"})
+    report = aggregate([score_document(GT, _pred()), score_document(dirty, wrong)])
+    slices = report["slices"]
+    assert slices["all"]["documents"] == 2
+    assert slices["clean"] == {**slices["clean"], "documents": 1, "field_accuracy": 1.0}
+    assert slices["balance_mismatch"]["documents"] == 1
+    assert slices["balance_mismatch"]["field_accuracy"] == 0.8
+
+
+def test_document_routing():
+    def doc(image, expected):
+        return {**copy.deepcopy(GT), "image": image, "meta": {"expected_review": expected}}
+
+    results = [
+        score_document(doc("a", True), _pred(image="a", needs_review=["balance"])),
+        score_document(doc("b", True), _pred(image="b", needs_review=[])),
+        score_document(doc("c", False), _pred(image="c", needs_review=["owner_name"])),
+        score_document(doc("d", False), _pred(image="d")),  # no gate output: not judged
+    ]
+    gate = aggregate(results)["document_gate"]
+    assert gate == {"documents": 3, "caught": 1, "missed": ["b"], "over_review": ["c"]}
+    assert "## Document routing" in to_markdown(aggregate(results))
