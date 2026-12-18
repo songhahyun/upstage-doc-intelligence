@@ -1,14 +1,16 @@
 """Extraction schema for bank statements (docs/design.md, F3)."""
 from __future__ import annotations
 
-from datetime import date as Date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from docflow.domain.partial_date import PartialDate
+
 
 class Transaction(BaseModel):
-    date: Date | None = None
+    # The year may be missing ("1 Sept."); accepts a date, "YYYY-MM-DD" or "--MM-DD".
+    date: PartialDate | None = None
     description: str = ""
     debit: Decimal | None = None
     credit: Decimal | None = None

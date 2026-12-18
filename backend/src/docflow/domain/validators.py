@@ -52,3 +52,43 @@ def reconcile_running_balance(
     if len(bad_fwd) <= len(bad_rev_mapped):
         return ReconcileResult("as_printed", checked_fwd, bad_fwd)
     return ReconcileResult("reversed", checked_rev, bad_rev_mapped)
+
+
+@dataclass(frozen=True)
+class TotalCheck:
+    ok: bool | None  # None: not enough data to check
+    printed: Decimal | None
+    computed: Decimal | None
+
+
+def check_deposit_total(
+    deposit_amount: Decimal | None, rows: list[Transaction], tol: Decimal = Decimal("0.01")
+) -> TotalCheck:
+    """The printed deposit total must equal the sum of the credit column.
+
+    `deposit_amount` is the total printed on the statement (docs/api-notes.md,
+    decisions); a mismatch sends the field to review rather than replacing it.
+    """
+    credits = [r.credit for r in rows if r.credit is not None]
+    computed = sum(credits, ZERO) if credits else None
+    if deposit_amount is None or computed is None:
+        return TotalCheck(None, deposit_amount, computed)
+    return TotalCheck(abs(deposit_amount - computed) <= tol, deposit_amount, computed)
+
+
+def check_closing_balance(
+    balance: Decimal | None,
+    rows: list[Transaction],
+    order: str = "as_printed",
+    tol: Decimal = Decimal("0.01"),
+) -> TotalCheck:
+    """The statement balance must equal the balance of the chronologically last row.
+
+    `order` is ReconcileResult.order: for "reversed" (newest first) the last
+    transaction is the first printed row.
+    """
+    chronological = list(reversed(rows)) if order == "reversed" else rows
+    last = next((r.balance for r in reversed(chronological) if r.balance is not None), None)
+    if balance is None or last is None:
+        return TotalCheck(None, balance, last)
+    return TotalCheck(abs(balance - last) <= tol, balance, last)

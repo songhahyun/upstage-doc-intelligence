@@ -37,3 +37,24 @@ def test_corrupted_balance_is_flagged():
 
 def test_too_few_rows_are_unchecked():
     assert reconcile_running_balance(rows()[:1]).order == "unchecked"
+
+
+def test_deposit_total_matches_credit_sum():
+    from docflow.domain.validators import check_deposit_total
+
+    assert check_deposit_total(D(500), rows()).ok is True
+    res = check_deposit_total(D(90), rows())
+    assert res.ok is False and res.computed == D(500)
+    assert check_deposit_total(None, rows()).ok is None
+    no_credits = [r.model_copy(update={"credit": None}) for r in rows()]
+    assert check_deposit_total(D(1), no_credits).ok is None
+
+
+def test_closing_balance_uses_chronological_last_row():
+    from docflow.domain.validators import check_closing_balance
+
+    assert check_closing_balance(D(1200), rows()).ok is True
+    assert check_closing_balance(D(1000), rows()).ok is False
+    newest_first = list(reversed(rows()))
+    assert check_closing_balance(D(1200), newest_first, order="reversed").ok is True
+    assert check_closing_balance(None, rows()).ok is None
