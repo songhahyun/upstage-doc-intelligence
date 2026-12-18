@@ -10,11 +10,11 @@ class Settings(BaseSettings):
     # Upstage
     upstage_api_key: str = ""
     upstage_base_url: str = "https://api.upstage.ai"
-    solar_model: str = ""
+    solar_model: str = "solar-mini-4-5"
 
-    # Confidence thresholds (initial values; tune with evals)
+    # Confidence thresholds (initial values; tune with evals).
+    # No tau_ie: Information Extract confidence is "high"/"low" only (docs/api-notes.md §2).
     tau_cls: float = 0.90
-    tau_ie: float = 0.90
     tau_ocr: float = 0.85
 
     # PII handling

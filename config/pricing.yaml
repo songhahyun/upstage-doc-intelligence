@@ -20,7 +20,8 @@ document_ai:
       unit: page
       rate: 0.06
 solar:
-  # Fill in for the model you choose (see SOLAR_MODEL).
-  model: ""
-  input_per_1m_tokens: null
-  output_per_1m_tokens: null
+  # Must match SOLAR_MODEL. List price below; a 70% promo (0.03 / 0.12) runs until 2027-01-06 UTC.
+  # The price page is inconsistent (docs/api-notes.md §5): confirm in the console billing page.
+  model: solar-mini-4-5
+  input_per_1m_tokens: 0.10
+  output_per_1m_tokens: 0.40
