@@ -38,8 +38,10 @@ CELL_KINDS = {
     "debit": "amount",
     "credit": "amount",
     "balance": "amount",
+    "row_type": "row_type",  # scored after pairing; not used to pair rows
 }
-ROW_MATCH_MIN = 0.6  # a predicted row pairs with a true row if >= 3 of 5 cells agree
+ALIGN_COLUMNS = ("date", "description", "debit", "credit", "balance")
+ROW_MATCH_MIN = 0.6  # a predicted row pairs with a true row if >= 3 of 5 value cells agree
 
 
 @dataclass
@@ -90,6 +92,9 @@ def compare(kind: str, gt: Any, pred: Any) -> tuple[bool, float]:
         if g and p and g.startswith("--"):  # year not printed: a guessed year is fine
             p = "--" + p[-5:]
         return g == p, float(g == p)
+    if kind == "row_type":  # a row without one is an ordinary transaction
+        ok = (gt or "transaction") == (pred or "transaction")
+        return ok, float(ok)
     if kind == "account":
         g, p = normalize_account(gt), normalize_account(pred)
         return g == p, similarity(g, p)
@@ -106,7 +111,8 @@ def _row_cells(gt_row: dict, pred_row: dict) -> list[tuple[str, str, bool, float
 
 
 def _row_score(gt_row: dict, pred_row: dict) -> float:
-    return sum(ok for _, _, ok, _ in _row_cells(gt_row, pred_row)) / len(CELL_KINDS)
+    cells = [c for c in _row_cells(gt_row, pred_row) if c[0] in ALIGN_COLUMNS]
+    return sum(ok for _, _, ok, _ in cells) / len(cells)
 
 
 def align_rows(gt_rows: list[dict], pred_rows: list[dict]) -> list[tuple[int, int]]:

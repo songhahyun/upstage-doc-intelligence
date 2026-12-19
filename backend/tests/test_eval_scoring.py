@@ -136,3 +136,17 @@ def test_document_routing():
     gate = aggregate(results)["document_gate"]
     assert gate == {"documents": 3, "caught": 1, "missed": ["b"], "over_review": ["c"]}
     assert "## Document routing" in to_markdown(aggregate(results))
+
+
+def test_row_type_is_scored_but_does_not_drive_pairing():
+    gt = copy.deepcopy(GT)
+    gt["transactions"].insert(0, {"row_type": "opening", "date": None,
+                                  "description": "Balance B/F", "balance": "100.00"})
+    pred = copy.deepcopy(gt)
+    pred["transactions"][0]["row_type"] = "transaction"  # read as an ordinary row
+    result = score_document(gt, pred)
+    assert result.transactions.pairs == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    wrong = [c.path for c in result.transactions.cells if not c.correct]
+    assert wrong == ["transactions[0].row_type"]
+    # Rows without row_type count as ordinary transactions.
+    assert all(c.correct for c in score_document(GT, _pred()).transactions.cells)

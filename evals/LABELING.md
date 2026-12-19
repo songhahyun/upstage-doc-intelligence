@@ -24,7 +24,8 @@ Rules for writing and checking ground-truth files. The scorer (`backend/src/docf
   "image": "<file name>",
   "category": "invoice | receipt | passport | bank_statement | others",
   "fields": {"owner_name": "", "account_number": "", "bank_name": null, "balance": "", "deposit_amount": null},
-  "transactions": [{"date": "", "description": "", "debit": null, "credit": null, "balance": ""}],
+  "transactions": [{"row_type": "opening | transaction | closing", "date": "", "description": "",
+                    "debit": null, "credit": null, "balance": ""}],
   "meta": {"order": "oldest_first | newest_first", "source": "", "verified": false,
            "quality_flags": [], "expected_review": false, "notes": "", "dataset_fields": {}}
 }
@@ -54,11 +55,16 @@ The scorer normalizes amounts, dates, case and spacing, so these rules decide me
 
 ## Transaction rules
 
-- One entry per printed transaction row, in **printed order**; record the order in `meta.order`.
-- **Exclude** carry-over and summary rows: `Balance B/F`, `Start balance`, `Opening Balance`, `Closing Balance`, `End balance`.
+- One entry per printed row of the transaction table, in **printed order**; record the order in `meta.order`.
+- **Keep** the balance rows of the table and mark them with `row_type` (decision of 2026-12-19): they let the running-balance check cover the first and last movements.
+  - `"opening"`: `Balance B/F`, `Brought forward`, `Start balance`, `Opening Balance` rows inside the table.
+  - `"closing"`: `Closing Balance`, `End balance`, `Carried forward` rows inside the table.
+  - `"transaction"`: every row that moves money, whatever its wording.
+  - A separate summary box outside the table (such as the HSBC "Summary for Account Balance") is **not** a row; its totals go to the statement fields only.
+  - Balance rows have `debit` and `credit` `null`, and their date as printed (`null` if none; the carry-down rule below does not apply to them).
 - `description`: the Description column, including its continuation lines (such as `Ref: …`); exclude the separate Details/Type column (`Credit`, `On-line Banking`).
 - `debit` / `credit`: by **column**, not by the wording. Money out, Withdrawals, Paid out, and Transfer are `debit`; Money in, Deposits, and Paid In are `credit`. The other one is `null`.
-- A row that prints no date **takes the date of the nearest row above it** that has one: statements print a date once for several same-day rows. In the HSBC sample (`2a28148b`), the two rows under `21 Sept.` are `"--09-21"`. Use `null` only when no row above has a date (the first row of the table).
+- A row that prints no date **takes the date of the nearest row above it** that has one: statements print a date once for several same-day rows. In the HSBC sample (`2a28148b`), the two rows under `21 Sept.` are `"--09-21"`. Use `null` only when no transaction row above has a date.
 
 ## Data quality: flag, never drop
 

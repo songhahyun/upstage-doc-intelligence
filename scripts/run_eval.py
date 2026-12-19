@@ -7,6 +7,8 @@ Writes to data/eval_runs/<run_id>/ (gitignored: responses hold personal data):
     raw/classify_<stem>.json, raw/extract_<stem>.json   API response bodies
     pred/<stem>.json                                    in the ground-truth format
 Then score with scripts/score_eval.py --pred data/eval_runs/<run_id>/pred.
+After changing the conversion or the validators, rebuild pred/ for free with
+    python scripts/run_eval.py --run-id <run_id> --from-raw
 
 `needs_review` in a prediction lists the paths to review, and `review_reasons`
 says why: IE confidence "low", or an F4 validator (running balance, statement
@@ -24,7 +26,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from _probe_common import image_message, post_json, settings, tool_arguments
-from docflow.domain.bank_statement import Transaction
+from docflow.domain.bank_statement import Transaction, infer_row_type
 from docflow.domain.partial_date import PartialDate
 from docflow.domain.validators import (
     check_closing_balance,
@@ -97,6 +99,16 @@ def _date(value: object) -> PartialDate | None:
         return None
 
 
+def with_row_types(rows: list[dict]) -> list[dict]:
+    """Give every row a valid row_type (the model's, else inferred from the text)."""
+    out = []
+    for r in rows:
+        moved = any(_amount(r.get(k)) not in (None, 0) for k in ("debit", "credit"))
+        row_type = infer_row_type(r.get("row_type"), r.get("description"), moved)
+        out.append({**r, "row_type": row_type})
+    return out
+
+
 def validation_review(fields: dict, rows: list[dict]) -> dict[str, str]:
     """Paths the F4 validators send to review, with the reason (no API calls)."""
     txs = [
@@ -106,6 +118,7 @@ def validation_review(fields: dict, rows: list[dict]) -> dict[str, str]:
             debit=_amount(r.get("debit")),
             credit=_amount(r.get("credit")),
             balance=_amount(r.get("balance")),
+            row_type=r.get("row_type") or "transaction",
         )
         for r in rows
     ]
@@ -125,7 +138,7 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -
     pred: dict = {"image": image.name, "category": category}
     if extract_body is not None:
         content = json.loads(extract_body["choices"][0]["message"].get("content") or "{}")
-        transactions = content.pop("transactions", None) or []
+        transactions = with_row_types(content.pop("transactions", None) or [])
         pred["fields"] = content
         pred["transactions"] = transactions
         low = low_confidence_paths(tool_arguments(extract_body) or {})
@@ -141,25 +154,45 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--images", type=Path, default=Path("data/sample_image"))
     parser.add_argument("--run-id", default=datetime.now().strftime("%Y%m%d-%H%M%S"))
+    parser.add_argument(
+        "--from-raw", action="store_true",
+        help="no API calls: rebuild pred/ from the run's saved raw/ responses",
+    )
     args = parser.parse_args()
 
-    key, base = settings()
     run_dir = Path("data/eval_runs") / args.run_id
     raw_dir, pred_dir = run_dir / "raw", run_dir / "pred"
+    if args.from_raw and not raw_dir.is_dir():
+        raise SystemExit(f"no saved responses in {raw_dir}")
+    key, base = ("", "") if args.from_raw else settings()
     raw_dir.mkdir(parents=True, exist_ok=True)
     pred_dir.mkdir(parents=True, exist_ok=True)
 
     def save(path: Path, body: dict) -> None:
         path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    def load(path: Path) -> dict | None:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
     images = sorted(p for p in args.images.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
     for image in images:
+        cls_path = raw_dir / f"classify_{image.stem}.json"
+        ext_path = raw_dir / f"extract_{image.stem}.json"
+        if args.from_raw:
+            cls_body, ext_body = load(cls_path), load(ext_path)
+            if cls_body is None:
+                print(f"{image.name}: no saved classify response, skipped")
+                continue
+            pred = to_prediction(image, cls_body, ext_body)
+            save(pred_dir / f"{image.stem}.json", pred)
+            print(f"{image.name}: rebuilt from raw")
+            continue
         cls_body = classify(key, base, image)
-        save(raw_dir / f"classify_{image.stem}.json", cls_body)
+        save(cls_path, cls_body)
         ext_body = None
         if (cls_body["choices"][0]["message"].get("content") or "").strip() == "bank_statement":
             ext_body = extract(key, base, image)
-            save(raw_dir / f"extract_{image.stem}.json", ext_body)
+            save(ext_path, ext_body)
         pred = to_prediction(image, cls_body, ext_body)
         save(pred_dir / f"{image.stem}.json", pred)
         print(f"{image.name}: {pred['category']}"
