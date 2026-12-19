@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 from _probe_common import image_message, post_json, settings, tool_arguments
 from docflow.domain.bank_statement import Transaction
+from docflow.domain.confidence import low_ie_confidence_needs_review
 from docflow.domain.partial_date import PartialDate
 from docflow.domain.statement_rows import prepare_rows
 from docflow.domain.validators import (
@@ -124,6 +126,15 @@ def validation_review(fields: dict, rows: list[dict]) -> dict[str, str]:
     return reasons
 
 
+def value_at(fields: dict, rows: list[dict], path: str) -> object:
+    """The extracted value at "owner_name" or "transactions[3].credit"."""
+    m = re.fullmatch(r"transactions\[(\d+)\]\.(\w+)", path)
+    if m:
+        i = int(m[1])
+        return rows[i].get(m[2]) if i < len(rows) else None
+    return fields.get(path)
+
+
 def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -> dict:
     category = (classify_body["choices"][0]["message"].get("content") or "").strip()
     pred: dict = {"image": image.name, "category": category}
@@ -133,7 +144,11 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -
         pred["fields"] = content
         pred["transactions"] = transactions
         low = low_confidence_paths(tool_arguments(extract_body) or {})
-        reasons = {path: "IE confidence low" for path in low}
+        reasons = {
+            path: "IE confidence low"
+            for path in low
+            if low_ie_confidence_needs_review(path, value_at(content, transactions, path))
+        }
         for path, reason in validation_review(content, transactions).items():
             reasons[path] = f"{reasons[path]}; {reason}" if path in reasons else reason
         pred["needs_review"] = sorted(reasons)
