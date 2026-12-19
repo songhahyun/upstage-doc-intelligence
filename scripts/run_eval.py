@@ -26,8 +26,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from _probe_common import image_message, post_json, settings, tool_arguments
-from docflow.domain.bank_statement import Transaction, infer_row_type
+from docflow.domain.bank_statement import Transaction
 from docflow.domain.partial_date import PartialDate
+from docflow.domain.statement_rows import prepare_rows
 from docflow.domain.validators import (
     check_closing_balance,
     check_deposit_total,
@@ -99,16 +100,6 @@ def _date(value: object) -> PartialDate | None:
         return None
 
 
-def with_row_types(rows: list[dict]) -> list[dict]:
-    """Give every row a valid row_type (the model's, else inferred from the text)."""
-    out = []
-    for r in rows:
-        moved = any(_amount(r.get(k)) not in (None, 0) for k in ("debit", "credit"))
-        row_type = infer_row_type(r.get("row_type"), r.get("description"), moved)
-        out.append({**r, "row_type": row_type})
-    return out
-
-
 def validation_review(fields: dict, rows: list[dict]) -> dict[str, str]:
     """Paths the F4 validators send to review, with the reason (no API calls)."""
     txs = [
@@ -138,7 +129,7 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -
     pred: dict = {"image": image.name, "category": category}
     if extract_body is not None:
         content = json.loads(extract_body["choices"][0]["message"].get("content") or "{}")
-        transactions = with_row_types(content.pop("transactions", None) or [])
+        transactions = prepare_rows(content.pop("transactions", None) or [], _amount)
         pred["fields"] = content
         pred["transactions"] = transactions
         low = low_confidence_paths(tool_arguments(extract_body) or {})

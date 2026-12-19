@@ -80,3 +80,10 @@ def test_similarity():
     assert similarity("iakovos", "lakovos") == pytest.approx(1 - 1 / 7)
     assert similarity(None, None) == 1.0
     assert similarity("a", None) == 0.0
+
+
+def test_trailing_punctuation_is_ignored_inner_is_kept():
+    assert normalize_text("HSBC INVESTMENT BANK PLC.") == normalize_text("HSBC Investment Bank PLC")
+    assert normalize_text("Drawn on Cho No. 448960") == "drawn on cho no.448960"
+    assert normalize_text("Barclays. Four Oaks") != normalize_text("Barclays, Four Oaks")
+    assert normalize_text(" . ") is None

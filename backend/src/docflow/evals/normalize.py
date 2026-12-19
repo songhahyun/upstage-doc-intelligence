@@ -119,7 +119,10 @@ def normalize_text(value: object) -> str | None:
         return None
     text = unicodedata.normalize("NFKC", str(value)).casefold()
     text = re.sub(r"\s*([-/,.:])\s*", r"\1", text)  # "al - farsi" == "al-farsi"
-    return re.sub(r"\s+", " ", text).strip() or None
+    text = re.sub(r"\s+", " ", text).strip()
+    # Trailing punctuation carries no meaning ("BANK PLC." == "BANK PLC"); inner
+    # punctuation does ("Barclays, Four Oaks" != "Barclays. Four Oaks").
+    return text.rstrip(".,;:").strip() or None
 
 
 def normalize_name(value: object) -> str | None:
