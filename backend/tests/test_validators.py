@@ -58,3 +58,43 @@ def test_closing_balance_uses_chronological_last_row():
     newest_first = list(reversed(rows()))
     assert check_closing_balance(D(1200), newest_first, order="reversed").ok is True
     assert check_closing_balance(None, rows()).ok is None
+
+
+def _statement(closing_balance=D(1200)):
+    return [
+        Transaction(description="Balance B/F", balance=D(1000), row_type="opening"),
+        Transaction(description="salary", credit=D(500), balance=D(1500)),
+        Transaction(description="rent", debit=D(300), balance=D(1200)),
+        Transaction(description="Closing Balance", balance=closing_balance, row_type="closing"),
+    ]
+
+
+def test_opening_row_seeds_and_closing_row_is_checked():
+    assert reconcile_running_balance(_statement()).mismatches == []
+    res = reconcile_running_balance(_statement(closing_balance=D(9999)))
+    assert res.mismatches == [3]  # the closing row disagrees with the last movement
+
+
+def test_newest_first_statement_with_summary_rows():
+    res = reconcile_running_balance(list(reversed(_statement())))
+    assert res.order == "reversed" and res.mismatches == []
+
+
+def test_totals_ignore_summary_rows():
+    from docflow.domain.validators import check_closing_balance, check_deposit_total
+
+    rows = _statement(closing_balance=D(9999))
+    assert check_deposit_total(D(500), rows).ok is True
+    # The statement balance is compared with the last movement, not the closing row.
+    assert check_closing_balance(D(1200), rows).ok is True
+
+
+def test_infer_row_type():
+    from docflow.domain.bank_statement import infer_row_type
+
+    assert infer_row_type("closing", "anything", False) == "closing"
+    assert infer_row_type("", "Balance B/F", False) == "opening"
+    assert infer_row_type(None, "Start balance", False) == "opening"
+    assert infer_row_type("summary", "End balance", False) == "closing"
+    assert infer_row_type("", "Closing Balance", True) == "transaction"  # money moved
+    assert infer_row_type("", "Payment to NatWest", False) == "transaction"

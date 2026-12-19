@@ -17,16 +17,22 @@ class ReconcileResult:
 
 
 def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, list[int]]:
-    """Check rows assuming they are in chronological order."""
+    """Check rows assuming they are in chronological order.
+
+    A closing row must repeat the previous balance; an opening row only seeds it.
+    """
     checked = 0
     bad: list[int] = []
     for i in range(1, len(rows)):
         prev, cur = rows[i - 1], rows[i]
         if prev.balance is None or cur.balance is None:
             continue
-        if cur.debit is None and cur.credit is None:
+        if cur.row_type == "closing":
+            expected = prev.balance
+        elif cur.row_type == "opening" or (cur.debit is None and cur.credit is None):
             continue
-        expected = prev.balance + (cur.credit or ZERO) - (cur.debit or ZERO)
+        else:
+            expected = prev.balance + (cur.credit or ZERO) - (cur.debit or ZERO)
         checked += 1
         if abs(expected - cur.balance) > tol:
             bad.append(i)
@@ -69,7 +75,7 @@ def check_deposit_total(
     `deposit_amount` is the total printed on the statement (docs/api-notes.md,
     decisions); a mismatch sends the field to review rather than replacing it.
     """
-    credits = [r.credit for r in rows if r.credit is not None]
+    credits = [r.credit for r in rows if r.is_movement and r.credit is not None]
     computed = sum(credits, ZERO) if credits else None
     if deposit_amount is None or computed is None:
         return TotalCheck(None, deposit_amount, computed)
@@ -82,13 +88,18 @@ def check_closing_balance(
     order: str = "as_printed",
     tol: Decimal = Decimal("0.01"),
 ) -> TotalCheck:
-    """The statement balance must equal the balance of the chronologically last row.
+    """The statement balance must equal the balance after the last movement.
 
-    `order` is ReconcileResult.order: for "reversed" (newest first) the last
-    transaction is the first printed row.
+    Closing rows are skipped: they restate the balance, and the running-balance
+    check already compares them with the last movement. `order` is
+    ReconcileResult.order: for "reversed" (newest first) the last movement is
+    printed first.
     """
     chronological = list(reversed(rows)) if order == "reversed" else rows
-    last = next((r.balance for r in reversed(chronological) if r.balance is not None), None)
+    last = next(
+        (r.balance for r in reversed(chronological) if r.is_movement and r.balance is not None),
+        None,
+    )
     if balance is None or last is None:
         return TotalCheck(None, balance, last)
     return TotalCheck(abs(balance - last) <= tol, balance, last)
