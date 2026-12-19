@@ -2,7 +2,11 @@ from datetime import date
 from decimal import Decimal as D
 
 from docflow.domain.bank_statement import Transaction
-from docflow.domain.validators import reconcile_running_balance
+from docflow.domain.validators import (
+    check_formats,
+    check_required,
+    reconcile_running_balance,
+)
 
 
 def rows():
@@ -98,3 +102,40 @@ def test_infer_row_type():
     assert infer_row_type("summary", "End balance", False) == "closing"
     assert infer_row_type("", "Closing Balance", True) == "transaction"  # money moved
     assert infer_row_type("", "Payment to NatWest", False) == "transaction"
+
+
+# --- rules 4 and 5 (eval run `second`) ---
+
+def test_required_fields_missing():
+    fields = {"owner_name": "A Person", "account_number": "12345678", "balance": " "}
+    assert check_required(fields) == {"balance": "required field missing"}
+
+
+def test_formats_catch_text_and_joined_amounts():
+    fields = {"deposit_amount": "€90,000,000, €510,201,000, €8,000,000", "balance": "-12.00"}
+    rows = [
+        {"row_type": "transaction", "date": "] 19 Sept", "credit": "Banking"},
+        {"row_type": "transaction", "date": "20 Sept", "debit": "-5.00", "credit": ""},
+    ]
+    assert check_formats(fields, rows) == {
+        "deposit_amount": "not one readable amount",
+        "transactions[0].credit": "not one readable amount",
+        "transactions[0].date": "date not readable",
+        "transactions[1].debit": "negative amount",
+    }
+
+
+def test_formats_skip_balance_row_labels_and_carried_dates():
+    rows = [
+        {"row_type": "opening", "date": "Balance B/F", "balance": "1,000.00"},
+        {"row_type": "transaction", "date": "--09-21", "date_carried": True, "credit": "5"},
+        {"row_type": "closing", "date": "End", "balance": "1,005.00"},
+    ]
+    assert check_formats({}, rows) == {}
+
+
+def test_account_number_format():
+    assert check_formats({"account_number": "12-34-56 00001234"}, []) == {}
+    assert check_formats({"account_number": "see overleaf"}, []) == {
+        "account_number": "account number format"
+    }

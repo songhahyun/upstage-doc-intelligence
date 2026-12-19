@@ -2,9 +2,12 @@
 
 Feature: F4 (see docs/design.md)
 
+Grounding and OCR confidence (rules 2-3) are in docflow.domain.grounding; format
+and required fields (rules 4-5) in docflow.domain.validators.
+
 TODO:
-- Normalize values for grounding comparison
-- Combine IE confidence, OCR confidence, grounding
+- Combine all rules into one per-field review decision for the API (F4); the
+  eval runner (scripts/run_eval.py) does this for now.
 """
 from __future__ import annotations
 

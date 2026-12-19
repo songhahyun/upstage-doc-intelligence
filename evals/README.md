@@ -27,4 +27,4 @@ One summary per API run: conditions, results, error cases, and the code changes 
 | Run | Date | Summary |
 |---|---|---|
 | `first` | 2026-12-18 | [runs/2026-12-18-first.md](runs/2026-12-18-first.md): 5/5 classified; blank amounts read as `0`; balance rows; a debit/credit swap caught by the running balance |
-| `second` | 2026-12-19 | [runs/2026-12-19-second.md](runs/2026-12-19-second.md): string amounts and `row_type` fix the main errors (rows 1.00/1.00, debit 1.00); new misses fall under unbuilt gate rules (format, required, grounding); a scorer bug hid 4 wrong credit cells |
+| `second` | 2026-12-19 | [runs/2026-12-19-second.md](runs/2026-12-19-second.md): string amounts and `row_type` fix the main errors (rows 1.00/1.00, debit 1.00); new misses fall under unbuilt gate rules (format, required, grounding); a scorer bug hid 4 wrong credit cells. Re-scored with gate rules 2–5 (`second-checks`): false passes 10 → 4 |

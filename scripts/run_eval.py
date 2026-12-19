@@ -1,21 +1,26 @@
-"""Run Classify (and Information Extract for bank statements) and save predictions.
+"""Run Classify (and Information Extract + OCR for bank statements) and save predictions.
 
 Usage (from the repo root, with the backend venv; this calls the paid API):
     python scripts/run_eval.py [--images data/sample_image] [--run-id <name>]
 
 Writes to data/eval_runs/<run_id>/ (gitignored: responses hold personal data):
-    raw/classify_<stem>.json, raw/extract_<stem>.json   API response bodies
+    raw/classify_<stem>.json, raw/extract_<stem>.json,
+    raw/ocr_<stem>.json                                 API response bodies
     pred/<stem>.json                                    in the ground-truth format
 Then score with scripts/score_eval.py --pred data/eval_runs/<run_id>/pred.
 After changing the conversion or the validators, rebuild pred/ for free with
     python scripts/run_eval.py --run-id <run_id> --from-raw
 
 `needs_review` in a prediction lists the paths to review, and `review_reasons`
-says why: IE confidence "low", or an F4 validator (running balance, statement
-balance vs. last row, printed deposit total vs. sum of credits). OCR confidence
-and grounding are not applied yet. The shape of nested IE confidence is not
-documented (docs/api-notes.md §2), so it is read best effort; check the raw
-files on the first run.
+says why, by F4 rule (docs/design.md):
+  1. IE confidence "low" (not for an empty optional field)
+  2. OCR confidence of the words under the value < tau_ocr
+  3. grounding: the OCR text at the value's word boxes differs from the value
+  4. format: an amount that is not one number, an unreadable date, ...
+  5. a required field is empty
+  6. running balance, statement balance vs. last row, deposit total vs. credits
+With --from-raw, a run saved before OCR was added has no raw/ocr_*.json; rules
+2 and 3 are then skipped for that document.
 """
 from __future__ import annotations
 
@@ -26,14 +31,21 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from _probe_common import image_message, post_json, settings, tool_arguments
+import httpx
+from _probe_common import TIMEOUT, image_message, post_json, settings, tool_arguments
+from docflow.clients.upstage_extract import parse_locations
+from docflow.clients.upstage_ocr import parse_ocr_pages
+from docflow.config import get_settings
 from docflow.domain.bank_statement import Transaction
 from docflow.domain.confidence import low_ie_confidence_needs_review
+from docflow.domain.grounding import ground
 from docflow.domain.partial_date import PartialDate
 from docflow.domain.statement_rows import prepare_rows
 from docflow.domain.validators import (
     check_closing_balance,
     check_deposit_total,
+    check_formats,
+    check_required,
     reconcile_running_balance,
 )
 from docflow.evals.normalize import normalize_amount, normalize_date
@@ -70,6 +82,19 @@ def extract(key: str, base: str, image: Path) -> dict:
         "location_granularity": "all",
         "confidence": True,
     })
+    resp.raise_for_status()
+    return resp.json()
+
+
+def ocr(key: str, base: str, image: Path) -> dict:
+    with image.open("rb") as fh:
+        resp = httpx.post(
+            f"{base}/v1/document-digitization",
+            headers={"Authorization": f"Bearer {key}"},
+            data={"model": "ocr"},
+            files={"document": (image.name, fh)},
+            timeout=TIMEOUT,
+        )
     resp.raise_for_status()
     return resp.json()
 
@@ -126,6 +151,37 @@ def validation_review(fields: dict, rows: list[dict]) -> dict[str, str]:
     return reasons
 
 
+GROUND_KINDS = {"balance": "amount", "deposit_amount": "amount", "debit": "amount",
+                "credit": "amount", "date": "date"}
+
+
+def grounding_review(fields: dict, rows: list[dict], extract_args: dict,
+                     ocr_body: dict) -> dict[str, str]:
+    """Rules 2 and 3: each non-empty value against the OCR words at its word boxes."""
+    pages = parse_ocr_pages(ocr_body)
+    tau_ocr = get_settings().tau_ocr
+    reasons: dict[str, str] = {}
+    for path, location in parse_locations(extract_args).items():
+        field = path.rsplit(".", 1)[-1]
+        if field == "row_type":  # inferred, not printed
+            continue
+        value = value_at(fields, rows, path)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        m = re.fullmatch(r"transactions\[(\d+)\]\.date", path)
+        if m and rows[int(m[1])].get("date_carried"):
+            continue
+        result = ground(GROUND_KINDS.get(field, "text"), value, location, pages)
+        if found := result.reasons(tau_ocr):
+            reasons[path] = "; ".join(found)
+    return reasons
+
+
+def _merge(into: dict[str, str], more: dict[str, str]) -> None:
+    for path, reason in more.items():
+        into[path] = f"{into[path]}; {reason}" if path in into else reason
+
+
 def value_at(fields: dict, rows: list[dict], path: str) -> object:
     """The extracted value at "owner_name" or "transactions[3].credit"."""
     m = re.fullmatch(r"transactions\[(\d+)\]\.(\w+)", path)
@@ -135,7 +191,8 @@ def value_at(fields: dict, rows: list[dict], path: str) -> object:
     return fields.get(path)
 
 
-def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -> dict:
+def to_prediction(image: Path, classify_body: dict, extract_body: dict | None,
+                  ocr_body: dict | None = None) -> dict:
     category = (classify_body["choices"][0]["message"].get("content") or "").strip()
     pred: dict = {"image": image.name, "category": category}
     if extract_body is not None:
@@ -143,14 +200,17 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None) -
         transactions = prepare_rows(content.pop("transactions", None) or [], _amount)
         pred["fields"] = content
         pred["transactions"] = transactions
-        low = low_confidence_paths(tool_arguments(extract_body) or {})
+        args = tool_arguments(extract_body) or {}
         reasons = {
             path: "IE confidence low"
-            for path in low
+            for path in low_confidence_paths(args)
             if low_ie_confidence_needs_review(path, value_at(content, transactions, path))
         }
-        for path, reason in validation_review(content, transactions).items():
-            reasons[path] = f"{reasons[path]}; {reason}" if path in reasons else reason
+        if ocr_body is not None:
+            _merge(reasons, grounding_review(content, transactions, args, ocr_body))
+        _merge(reasons, check_formats(content, transactions))
+        _merge(reasons, check_required(content))
+        _merge(reasons, validation_review(content, transactions))
         pred["needs_review"] = sorted(reasons)
         pred["review_reasons"] = reasons
     return pred
@@ -184,22 +244,27 @@ def main() -> None:
     for image in images:
         cls_path = raw_dir / f"classify_{image.stem}.json"
         ext_path = raw_dir / f"extract_{image.stem}.json"
+        ocr_path = raw_dir / f"ocr_{image.stem}.json"
         if args.from_raw:
-            cls_body, ext_body = load(cls_path), load(ext_path)
+            cls_body, ext_body, ocr_body = load(cls_path), load(ext_path), load(ocr_path)
             if cls_body is None:
                 print(f"{image.name}: no saved classify response, skipped")
                 continue
-            pred = to_prediction(image, cls_body, ext_body)
+            if ext_body is not None and ocr_body is None:
+                print(f"{image.name}: no saved OCR response, grounding skipped")
+            pred = to_prediction(image, cls_body, ext_body, ocr_body)
             save(pred_dir / f"{image.stem}.json", pred)
             print(f"{image.name}: rebuilt from raw")
             continue
         cls_body = classify(key, base, image)
         save(cls_path, cls_body)
-        ext_body = None
+        ext_body = ocr_body = None
         if (cls_body["choices"][0]["message"].get("content") or "").strip() == "bank_statement":
             ext_body = extract(key, base, image)
             save(ext_path, ext_body)
-        pred = to_prediction(image, cls_body, ext_body)
+            ocr_body = ocr(key, base, image)
+            save(ocr_path, ocr_body)
+        pred = to_prediction(image, cls_body, ext_body, ocr_body)
         save(pred_dir / f"{image.stem}.json", pred)
         print(f"{image.name}: {pred['category']}"
               + (f", {len(pred.get('transactions', []))} rows" if ext_body else ""))

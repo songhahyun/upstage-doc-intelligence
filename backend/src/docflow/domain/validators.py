@@ -1,10 +1,12 @@
 """Independent validators used by the confidence gate (docs/design.md, F4)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from docflow.domain.bank_statement import Transaction
+from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
+from docflow.domain.parsing import is_empty_amount, normalize_amount, normalize_date
 
 ZERO = Decimal(0)
 
@@ -103,3 +105,64 @@ def check_closing_balance(
     if balance is None or last is None:
         return TotalCheck(None, balance, last)
     return TotalCheck(abs(balance - last) <= tol, balance, last)
+
+
+# --- Rules 4 and 5 on the printed values (paths: "balance", "transactions[3].credit") ---
+
+_AMOUNT_FIELDS = ("balance", "deposit_amount")
+_ROW_AMOUNTS = ("debit", "credit", "balance")
+_NON_NEGATIVE = {"deposit_amount", "debit", "credit"}  # a balance can be overdrawn
+
+
+def _blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def check_required(fields: dict) -> dict[str, str]:
+    """Rule 5: a required statement field is empty."""
+    return {name: "required field missing" for name in REQUIRED_FIELDS if _blank(fields.get(name))}
+
+
+def _amount_problem(name: str, value: object) -> str | None:
+    if is_empty_amount(value):
+        return None
+    parsed = normalize_amount(value)
+    if parsed is None:
+        return "not one readable amount"
+    if name in _NON_NEGATIVE and Decimal(parsed) < 0:
+        return "negative amount"
+    return None
+
+
+def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
+    """Rule 4: printed values that do not have the shape their field needs.
+
+    Empty values pass here (rule 5 covers required ones). Dates are checked on
+    transaction rows only: a balance row prints a label there ("End"), and a
+    carried-down date was copied from a row that already passed.
+    """
+    problems: dict[str, str] = {}
+    owner = fields.get("owner_name")
+    if not _blank(owner) and not re.search(r"[^\W\d_]", str(owner)):
+        problems["owner_name"] = "name has no letters"
+    account = fields.get("account_number")
+    if not _blank(account):
+        compact = re.sub(r"[\s\-/.]", "", str(account))
+        if not (compact.isalnum() and sum(c.isdigit() for c in compact) >= 4 and len(compact) <= 34):
+            problems["account_number"] = "account number format"
+    for name in _AMOUNT_FIELDS:
+        if problem := _amount_problem(name, fields.get(name)):
+            problems[name] = problem
+    for i, row in enumerate(rows):
+        for col in _ROW_AMOUNTS:
+            if problem := _amount_problem(col, row.get(col)):
+                problems[f"transactions[{i}].{col}"] = problem
+        date = row.get("date")
+        if (
+            row.get("row_type", "transaction") == "transaction"  # "Balance B/F", "End"
+            and not row.get("date_carried")
+            and not _blank(date)
+            and normalize_date(date) is None
+        ):
+            problems[f"transactions[{i}].date"] = "date not readable"
+    return problems
