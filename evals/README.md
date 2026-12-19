@@ -19,3 +19,11 @@ python scripts/score_eval.py --pred data/eval_runs/<name>/pred     # 3. score (o
 ```
 
 Scoring code: `backend/src/docflow/evals/` (`normalize.py`, `scoring.py`), tested in `backend/tests/test_eval_*.py`.
+
+## Run log
+
+One summary per API run: conditions, results, error cases, and the code changes they led to. Raw outputs stay in `data/eval_runs/` (gitignored).
+
+| Run | Date | Summary |
+|---|---|---|
+| `first` | 2026-12-18 | [runs/2026-12-18-first.md](runs/2026-12-18-first.md): 5/5 classified; blank amounts read as `0`; balance rows; a debit/credit swap caught by the running balance |
