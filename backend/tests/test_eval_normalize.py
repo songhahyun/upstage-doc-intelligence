@@ -87,3 +87,30 @@ def test_trailing_punctuation_is_ignored_inner_is_kept():
     assert normalize_text("Drawn on Cho No. 448960") == "drawn on cho no.448960"
     assert normalize_text("Barclays. Four Oaks") != normalize_text("Barclays, Four Oaks")
     assert normalize_text(" . ") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "€90,000,000, €510,201,000, €8,000,000",  # eval run second: summary totals joined
+        "Banking",  # eval run second: Details column text in a credit cell
+        "On-line Banking 2",
+        "1,000 2,000",
+    ],
+)
+def test_normalize_amount_rejects_text_that_is_not_one_amount(text):
+    assert normalize_amount(text) is None
+
+
+def test_normalize_amount_keeps_short_codes_and_space_groups():
+    assert normalize_amount("EUR 1,234.50") == "1234.50"
+    assert normalize_amount("RM 71.00") == "71.00"
+    assert normalize_amount("3 000 000") == "3000000"
+
+
+def test_amounts_equal_tells_empty_from_unparseable():
+    assert amounts_equal("", None) and amounts_equal("-", "") and amounts_equal("n/a", None)
+    assert not amounts_equal(None, "Banking")  # text in an empty cell is an error
+    assert not amounts_equal("90000000", "€90,000,000, €510,201,000")
+    assert not amounts_equal("Banking", "Banking")
+    assert amounts_equal("€ 90,000,000", "90000000")

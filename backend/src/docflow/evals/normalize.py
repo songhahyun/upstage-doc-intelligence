@@ -15,6 +15,9 @@ import unicodedata
 from decimal import Decimal, InvalidOperation
 
 _AMOUNT_CHARS = re.compile(r"[^0-9.,]")
+_NUMBER = re.compile(r"\d(?:[\d.,]*\d)?")
+_WORD = re.compile(r"[A-Za-z]{4,}")  # currency codes and CR/DR are shorter
+_EMPTY_MARKERS = frozenset({"-", "–", "—", "n/a", "na", "nil", "none", "null"})
 _MONTHS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
     "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
@@ -31,8 +34,12 @@ def normalize_amount(value: object) -> str | None:
 
     Handles currency symbols, thousands separators of either kind
     ("3,000,000.00", "3.240.000.000.00", "502.941.139"), a stray trailing
-    separator ("30,600,421."), tax markers ("71.00(S)"), and negatives
-    written as "-12" or "(12)".
+    separator ("30,600,421."), tax markers ("71.00(S)"), space-grouped
+    thousands ("3 000 000"), and negatives written as "-12" or "(12)".
+
+    Returns None for text that is not one amount: several amounts joined
+    ("€90,000,000, €510,201,000"), or words ("Banking"). Use is_empty_amount
+    to tell a blank cell from such text.
     """
     if _is_blank(value):
         return None
@@ -40,6 +47,9 @@ def normalize_amount(value: object) -> str | None:
         return format(Decimal(str(value)), "f")
     text = str(value).strip()
     text = re.sub(r"\([A-Za-z]{1,3}\)\s*$", "", text).strip()  # "71.00(S)"
+    text = re.sub(r"(?<=\d) (?=\d{3}\b)", "", text)  # "3 000 000"
+    if _WORD.search(text) or len(_NUMBER.findall(text)) != 1:
+        return None
     negative = text.startswith("-") or (text.startswith("(") and text.endswith(")"))
     digits = _AMOUNT_CHARS.sub("", text).strip(".,")
     if not digits or not any(c.isdigit() for c in digits):
@@ -60,10 +70,19 @@ def normalize_amount(value: object) -> str | None:
     return format(-amount if negative else amount, "f")
 
 
+def is_empty_amount(value: object) -> bool:
+    """A blank cell, or a placeholder printed in one ("-", "n/a")."""
+    return _is_blank(value) or str(value).strip().lower() in _EMPTY_MARKERS
+
+
 def amounts_equal(a: object, b: object) -> bool:
+    """Equal amounts, or both empty. Text that is not an amount never matches."""
+    empty_a, empty_b = is_empty_amount(a), is_empty_amount(b)
+    if empty_a or empty_b:
+        return empty_a and empty_b
     na, nb = normalize_amount(a), normalize_amount(b)
     if na is None or nb is None:
-        return na is nb
+        return False
     return Decimal(na) == Decimal(nb)
 
 
