@@ -40,7 +40,9 @@ def normalize_amount(value: object) -> str | None:
     thousands ("3 000 000"), and negatives written as "-12" or "(12)".
 
     Returns None for text that is not one amount: several amounts joined
-    ("€90,000,000, €510,201,000"), or words ("Banking"). Use is_empty_amount
+    ("€90,000,000, €510,201,000"; "560,446,579 502,941,139", where the space
+    cannot be a thousands separator because the number is already grouped by
+    ","), or words ("Banking"). Use is_empty_amount
     to tell a blank cell from such text.
     """
     if _is_blank(value):
@@ -49,6 +51,8 @@ def normalize_amount(value: object) -> str | None:
         return format(Decimal(str(value)), "f")
     text = str(value).strip()
     text = re.sub(r"\([A-Za-z]{1,3}\)\s*$", "", text).strip()  # "71.00(S)"
+    if re.search(r"[.,]\d{3}\s+\d", text):  # "560,446,579 502,941,139": already grouped
+        return None
     text = re.sub(r"(?<=\d) (?=\d{3}\b)", "", text)  # "3 000 000"
     if _WORD.search(text) or len(_NUMBER.findall(text)) != 1:
         return None

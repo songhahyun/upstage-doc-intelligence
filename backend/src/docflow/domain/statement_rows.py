@@ -8,7 +8,8 @@ here so the pipeline and the evals see the same rows:
   column);
 - a transaction row that prints no date takes the date of the nearest
   transaction row above it, and is marked `date_carried` because no word on
-  the page backs that date.
+  the page backs that date. A row with no amount at all takes no date: it is
+  more likely a footer or a notice read as a row (validators.check_rows).
 
 Rows are plain dicts with the schema's keys; values are left as printed.
 """
@@ -36,8 +37,11 @@ def prepare_rows(
             str(row.get(k)) for k in ("date", "description") if not _is_blank(row.get(k))
         )
         new = {**row, "row_type": infer_row_type(row.get("row_type"), label, moved)}
+        has_amount = any(not _is_blank(row.get(k)) for k in ("debit", "credit", "balance"))
         if new["row_type"] == "transaction":
-            if _is_blank(new.get("date")) and last_date is not None:
+            # a row with no amount (a footer read as a row) gets no date: a carried
+            # date would make it look like a real transaction
+            if _is_blank(new.get("date")) and last_date is not None and has_amount:
                 new["date"] = last_date
                 new["date_carried"] = True
             elif not _is_blank(new.get("date")):

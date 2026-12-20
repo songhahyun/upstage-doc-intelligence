@@ -96,6 +96,7 @@ def test_trailing_punctuation_is_ignored_inner_is_kept():
         "Banking",  # eval run second: Details column text in a credit cell
         "On-line Banking 2",
         "1,000 2,000",
+        "560,446,579 502,941,139",  # eval run third: End balance attached to the row above
     ],
 )
 def test_normalize_amount_rejects_text_that_is_not_one_amount(text):
@@ -106,6 +107,7 @@ def test_normalize_amount_keeps_short_codes_and_space_groups():
     assert normalize_amount("EUR 1,234.50") == "1234.50"
     assert normalize_amount("RM 71.00") == "71.00"
     assert normalize_amount("3 000 000") == "3000000"
+    assert normalize_amount("3 000 000,00") == "3000000.00"
 
 
 def test_amounts_equal_tells_empty_from_unparseable():

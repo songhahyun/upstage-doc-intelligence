@@ -5,6 +5,7 @@ from docflow.domain.bank_statement import Transaction
 from docflow.domain.validators import (
     check_formats,
     check_required,
+    check_rows,
     reconcile_running_balance,
 )
 
@@ -139,3 +140,29 @@ def test_account_number_format():
     assert check_formats({"account_number": "see overleaf"}, []) == {
         "account_number": "account number format"
     }
+
+
+def test_rows_missing_what_their_type_needs():
+    rows = [  # eval run third, the bottom of the HSBC statement
+        {"row_type": "opening", "description": "Start balance", "balance": "600,201,000"},
+        {"row_type": "transaction", "date": "19 Nov.", "debit": "8,000,000",
+         "balance": "560,446,579 502,941,139"},
+        {"row_type": "closing", "description": "End balance", "balance": ""},
+        {"row_type": "transaction", "description": "Correspondence Hsbc bank plc"},
+        {"row_type": "transaction", "date": "20 Nov.", "debit": "1.00", "balance": "2.00"},
+    ]
+    assert check_rows(rows) == {
+        "transactions[2].balance": "closing row without a balance",
+        "transactions[3].description": "row without any amount",
+        "transactions[4].description": "row after the closing row",
+    }
+    assert check_formats({}, rows[1:2]) == {"transactions[0].balance": "not one readable amount"}
+
+
+def test_rows_of_a_complete_table_pass():
+    rows = [
+        {"row_type": "opening", "balance": "1,000.00"},
+        {"row_type": "transaction", "date": "2 Jan", "credit": "5", "balance": "1,005.00"},
+        {"row_type": "closing", "balance": "1,005.00"},
+    ]
+    assert check_rows(rows) == {}

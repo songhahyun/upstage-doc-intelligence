@@ -123,6 +123,31 @@ def check_required(fields: dict) -> dict[str, str]:
     return {name: "required field missing" for name in REQUIRED_FIELDS if _blank(fields.get(name))}
 
 
+def check_rows(rows: list[dict]) -> dict[str, str]:
+    """Rule 5 on the table: rows that are missing what their row type needs.
+
+    - an opening or closing row without a balance: the balance is the point of
+      the row (an "End balance" amount the model attached to the row above);
+    - a transaction row with no amount at all: more likely a footer or a notice
+      read as a row than a transaction;
+    - a transaction row after the closing row: nothing follows the end balance.
+    Rows are as prepare_rows returns them.
+    """
+    problems: dict[str, str] = {}
+    closed = False
+    for i, row in enumerate(rows):
+        row_type = row.get("row_type", "transaction")
+        if row_type in ("opening", "closing") and _blank(row.get("balance")):
+            problems[f"transactions[{i}].balance"] = f"{row_type} row without a balance"
+        if row_type == "transaction":
+            if all(_blank(row.get(col)) for col in _ROW_AMOUNTS):
+                problems[f"transactions[{i}].description"] = "row without any amount"
+            elif closed:
+                problems[f"transactions[{i}].description"] = "row after the closing row"
+        closed = closed or row_type == "closing"
+    return problems
+
+
 def _amount_problem(name: str, value: object) -> str | None:
     if is_empty_amount(value):
         return None

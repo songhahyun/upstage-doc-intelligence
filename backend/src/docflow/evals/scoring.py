@@ -61,6 +61,9 @@ class TransactionResult:
     pred_rows: int
     pairs: list[tuple[int, int]]  # (gt index, pred index)
     cells: list[ItemResult] = field(default_factory=list)
+    # one per predicted row that pairs with no true row: was any of its cells
+    # sent to review? (None: the prediction carries no gate decision)
+    extra_rows_flagged: list[bool | None] = field(default_factory=list)
 
 
 @dataclass
@@ -180,6 +183,11 @@ def score_document(gt: dict, pred: dict | None) -> DocumentResult:
                 path, kind, gt_rows[gi].get(col), pred_rows[pj].get(col), ok, sim,
                 None if flagged is None else path in flagged,
             ))
+    paired = {pj for _, pj in pairs}
+    tx.extra_rows_flagged = [
+        None if flagged is None else any(p.startswith(f"transactions[{j}].") for p in flagged)
+        for j in range(len(pred_rows)) if j not in paired
+    ]
     result.transactions = tx
     return result
 
@@ -256,6 +264,13 @@ def aggregate(results: list[DocumentResult]) -> dict:
             "unneeded_review": sum(i.correct for i in reviewed),
             "caught_errors": sum(not i.correct for i in reviewed),
         }
+        # rows that exist only in the prediction have no cells to score above
+        extra = [
+            f for r in statements if r.transactions
+            for f in r.transactions.extra_rows_flagged if f is not None
+        ]
+        report["gate"]["extra_rows"] = len(extra)
+        report["gate"]["extra_rows_passed"] = sum(not f for f in extra)
     return report
 
 
@@ -371,6 +386,7 @@ def _comparison_metrics(base: dict, cur: dict) -> list[_CompareMetric]:
         ("gate: false-pass rate", lambda r: _get(r, "gate", "false_pass_rate"), -1),
         ("gate: share of errors caught", _caught_share, 1),
         ("gate: unneeded reviews", lambda r: _get(r, "gate", "unneeded_review"), -1),
+        ("gate: extra rows passed", lambda r: _get(r, "gate", "extra_rows_passed"), -1),
         ("routing: missed documents",
          lambda r: None if "document_gate" not in r else len(r["document_gate"]["missed"]), -1),
         ("routing: unneeded documents",
@@ -514,6 +530,11 @@ def to_markdown(report: dict, comparison: str | None = None) -> str:
                 f"Review rate {g['review_rate']}; false passes {g['false_pass']} "
                 f"(rate {g['false_pass_rate']}); caught errors {g['caught_errors']}; "
                 f"unneeded reviews {g['unneeded_review']}"
+            ),
+            *(
+                ["", (f"Extra rows (in the prediction only): {g['extra_rows']}; "
+                       f"passed without review {g['extra_rows_passed']}")]
+                if "extra_rows" in g else []
             ),
         ]
     if "document_gate" in report:

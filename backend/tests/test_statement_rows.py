@@ -37,6 +37,16 @@ def test_balance_rows_neither_give_nor_take_a_carried_date():
     assert rows[2]["date"] == "" and "date_carried" not in rows[2]
 
 
+def test_a_row_without_amounts_takes_no_carried_date():
+    rows = prepare_rows([  # eval run third: the page footer returned as a row
+        row("19 Nov.", "Withdrawal", debit="8,000,000", balance="560,446,579"),
+        row("", "End balance", row_type="closing"),
+        row("", "Correspondence Hsbc bank plc Sort Code 20-10-53"),
+    ], amount)
+    assert rows[2]["row_type"] == "transaction"
+    assert rows[2]["date"] == "" and "date_carried" not in rows[2]
+
+
 def test_row_type_reads_the_date_cell_too():
     # HSBC sample: the "End balance" label is split across the date and description cells.
     rows = prepare_rows([row("End", "balance", debit=0, credit=0, balance=502941139)], amount)

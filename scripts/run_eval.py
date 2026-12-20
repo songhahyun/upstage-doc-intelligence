@@ -17,7 +17,8 @@ says why, by F4 rule (docs/design.md):
   2. OCR confidence of the words under the value < tau_ocr
   3. grounding: the OCR text at the value's word boxes differs from the value
   4. format: an amount that is not one number, an unreadable date, ...
-  5. a required field is empty
+  5. a required field is empty; a balance row without a balance, a row
+     without any amount, a row after the closing row
   6. running balance, statement balance vs. last row, deposit total vs. credits
 With --from-raw, a run saved before OCR was added has no raw/ocr_*.json; rules
 2 and 3 are then skipped for that document.
@@ -46,6 +47,7 @@ from docflow.domain.validators import (
     check_deposit_total,
     check_formats,
     check_required,
+    check_rows,
     reconcile_running_balance,
 )
 from docflow.evals.normalize import normalize_amount, normalize_date
@@ -210,6 +212,7 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None,
             _merge(reasons, grounding_review(content, transactions, args, ocr_body))
         _merge(reasons, check_formats(content, transactions))
         _merge(reasons, check_required(content))
+        _merge(reasons, check_rows(transactions))
         _merge(reasons, validation_review(content, transactions))
         pred["needs_review"] = sorted(reasons)
         pred["review_reasons"] = reasons

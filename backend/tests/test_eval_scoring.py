@@ -154,6 +154,20 @@ def test_row_type_is_scored_but_does_not_drive_pairing():
     assert all(c.correct for c in score_document(GT, _pred()).transactions.cells)
 
 
+def test_extra_rows_are_counted_in_the_gate():
+    footer = {"date": None, "description": "Correspondence", "debit": None, "credit": None,
+              "balance": None}
+    passed = _pred(transactions=[*GT["transactions"], footer], needs_review=[])
+    reviewed = _pred(transactions=[*GT["transactions"], footer],
+                     needs_review=["transactions[3].description"])
+    gate = aggregate([score_document(GT, passed)])["gate"]
+    assert (gate["extra_rows"], gate["extra_rows_passed"]) == (1, 1)
+    gate = aggregate([score_document(GT, reviewed)])["gate"]
+    assert (gate["extra_rows"], gate["extra_rows_passed"]) == (1, 0)
+    assert "Extra rows (in the prediction only): 1" in to_markdown(
+        aggregate([score_document(GT, reviewed)]))
+
+
 def test_comparison_against_an_earlier_run():
     flagged = ["balance", "owner_name"]
     base = aggregate([score_document(GT, _pred(
