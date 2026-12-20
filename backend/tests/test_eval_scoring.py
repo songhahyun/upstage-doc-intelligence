@@ -3,6 +3,8 @@ import copy
 from docflow.evals.scoring import (
     aggregate,
     align_rows,
+    compare_reports,
+    comparison_markdown,
     document_details,
     score_document,
     to_markdown,
@@ -150,3 +152,26 @@ def test_row_type_is_scored_but_does_not_drive_pairing():
     assert wrong == ["transactions[0].row_type"]
     # Rows without row_type count as ordinary transactions.
     assert all(c.correct for c in score_document(GT, _pred()).transactions.cells)
+
+
+def test_comparison_against_an_earlier_run():
+    flagged = ["balance", "owner_name"]
+    base = aggregate([score_document(GT, _pred(
+        fields={**GT["fields"], "balance": "999", "deposit_amount": "1"}, needs_review=flagged,
+    ))])
+    cur = aggregate([score_document(GT, _pred(needs_review=flagged))])
+    rows = {r["metric"]: r for r in compare_reports(base, cur)}
+    assert rows["field: balance"] == {
+        "metric": "field: balance", "base": 0.0, "current": 1.0, "delta": 1.0,
+        "verdict": "better", "lower_is_better": False,
+    }
+    assert rows["gate: false passes"]["verdict"] == "better"  # 1 -> 0, lower is better
+    assert rows["gate: unneeded reviews"]["verdict"] == "worse"  # 1 -> 2
+    assert rows["row recall"]["verdict"] == "same"
+
+    text = comparison_markdown("first", base, "second", cur)
+    assert "## Compared with `first`" in text
+    assert "Worse: gate: unneeded reviews" in text
+    assert "```text" in text  # accuracy bar chart
+    assert to_markdown(cur, text).index("## Compared") < to_markdown(cur, text).index(
+        "## Classification")

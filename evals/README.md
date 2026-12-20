@@ -16,6 +16,7 @@ Ground-truth rules and the file format: [LABELING.md](LABELING.md).
 python scripts/draft_ground_truth.py --metadata <metadata.jsonl>   # 1. draft, then check by hand
 python scripts/run_eval.py --run-id <name>                         # 2. call the APIs (paid)
 python scripts/score_eval.py --pred data/eval_runs/<name>/pred     # 3. score (offline, repeatable)
+#    add --baseline data/eval_runs/<earlier> to open report.md with a better/worse table against that run
 ```
 
 Scoring code: `backend/src/docflow/evals/` (`normalize.py`, `scoring.py`), tested in `backend/tests/test_eval_*.py`.

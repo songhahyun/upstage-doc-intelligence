@@ -322,12 +322,155 @@ def document_details(result: DocumentResult) -> dict:
     }
 
 
-def to_markdown(report: dict) -> str:
+# (label, getter, direction): +1 higher is better, -1 lower is better.
+_CompareMetric = tuple[str, Any, int]
+
+
+def _get(report: dict, *keys: str) -> Any:
+    for key in keys:
+        if not isinstance(report, dict) or key not in report:
+            return None
+        report = report[key]
+    return report
+
+
+def _caught_share(report: dict) -> float | None:
+    """Caught errors over all errors: a raw count falls when errors get rarer."""
+    gate = report.get("gate")
+    if not gate:
+        return None
+    return _rate(gate["caught_errors"], gate["caught_errors"] + gate["false_pass"])
+
+
+def _comparison_metrics(base: dict, cur: dict) -> list[_CompareMetric]:
+    metrics: list[_CompareMetric] = [
+        ("classification accuracy", lambda r: _get(r, "classification", "accuracy"), 1),
+        ("statement field accuracy", lambda r: _get(r, "slices", "all", "field_accuracy"), 1),
+    ]
+    names = dict.fromkeys([*(base.get("fields") or {}), *(cur.get("fields") or {})])
+    metrics += [
+        (f"field: {n}", lambda r, n=n: _get(r, "fields", n, "accuracy"), 1) for n in names
+    ]
+    metrics += [
+        ("row precision", lambda r: _get(r, "transactions", "row_precision"), 1),
+        ("row recall", lambda r: _get(r, "transactions", "row_recall"), 1),
+        ("row F1", lambda r: _get(r, "transactions", "row_f1"), 1),
+        ("cell accuracy", lambda r: _get(r, "transactions", "cell_accuracy"), 1),
+    ]
+    cols = dict.fromkeys([
+        *(_get(base, "transactions", "per_column") or {}),
+        *(_get(cur, "transactions", "per_column") or {}),
+    ])
+    metrics += [
+        (f"column: {c}", lambda r, c=c: _get(r, "transactions", "per_column", c), 1)
+        for c in cols
+    ]
+    metrics += [
+        ("gate: review rate", lambda r: _get(r, "gate", "review_rate"), -1),
+        ("gate: false passes", lambda r: _get(r, "gate", "false_pass"), -1),
+        ("gate: false-pass rate", lambda r: _get(r, "gate", "false_pass_rate"), -1),
+        ("gate: share of errors caught", _caught_share, 1),
+        ("gate: unneeded reviews", lambda r: _get(r, "gate", "unneeded_review"), -1),
+        ("routing: missed documents",
+         lambda r: None if "document_gate" not in r else len(r["document_gate"]["missed"]), -1),
+        ("routing: unneeded documents",
+         lambda r: None if "document_gate" not in r
+         else len(r["document_gate"]["over_review"]), -1),
+    ]
+    return metrics
+
+
+def compare_reports(base: dict, cur: dict) -> list[dict]:
+    """One row per metric: both values, the change, and whether it got better."""
+    rows = []
+    for label, get, direction in _comparison_metrics(base, cur):
+        b, c = get(base), get(cur)
+        if b is None and c is None:
+            continue
+        if b is None or c is None:
+            verdict, delta = "new" if b is None else "dropped", None
+        else:
+            delta = round(c - b, 4)
+            verdict = "same" if delta == 0 else (
+                "better" if delta * direction > 0 else "worse"
+            )
+        rows.append({"metric": label, "base": b, "current": c, "delta": delta,
+                     "verdict": verdict, "lower_is_better": direction < 0})
+    return rows
+
+
+_VERDICT_MARK = {"better": "▲ better", "worse": "▼ worse", "same": "= same",
+                 "new": "new", "dropped": "dropped"}
+
+
+def _bar(value: float, width: int = 20) -> str:
+    filled = round(max(0.0, min(1.0, value)) * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+def comparison_markdown(base_name: str, base: dict, cur_name: str, cur: dict) -> str:
+    """Summary of a run against an earlier one, for the top of report.md."""
+    rows = compare_reports(base, cur)
+    counts = Counter(r["verdict"] for r in rows)
+    lines = [
+        f"## Compared with `{base_name}`", "",
+        (
+            f"**{counts['better']} better, {counts['worse']} worse, {counts['same']} same**"
+            + (f", {counts['new']} new" if counts["new"] else "")
+            + (f", {counts['dropped']} dropped" if counts["dropped"] else "")
+            + f" (of {len(rows)} metrics)."
+        ),
+    ]
+    differs = [
+        what for what, b, c in [
+            ("documents", base.get("documents"), cur.get("documents")),
+            ("true rows", _get(base, "transactions", "gt_rows"),
+             _get(cur, "transactions", "gt_rows")),
+            ("gated items", _get(base, "gate", "items"), _get(cur, "gate", "items")),
+        ] if b is not None and c is not None and b != c
+    ]
+    if differs:
+        lines += ["", (
+            f"> The two runs differ in {', '.join(differs)}: "
+            "the ground truth or the sample set changed, so compare with care."
+        )]
+    worse = [r["metric"] for r in rows if r["verdict"] == "worse"]
+    if worse:
+        lines += ["", "Worse: " + ", ".join(worse)]
+
+    lines += ["", f"| metric | `{base_name}` | `{cur_name}` | change | |", "|---|---|---|---|---|"]
+    for r in rows:
+        name = r["metric"] + (" (lower is better)" if r["lower_is_better"] else "")
+        delta = "" if r["delta"] is None else f"{r['delta']:+g}"
+        lines.append(
+            f"| {name} | {r['base']} | {r['current']} | {delta} | {_VERDICT_MARK[r['verdict']]} |"
+        )
+
+    rates = [
+        r for r in rows
+        if not r["lower_is_better"] and r["base"] is not None and r["current"] is not None
+    ]
+    if rates:
+        label_w = max(len(r["metric"]) for r in rates)
+        run_w = max(len(base_name), len(cur_name))
+        chart = []
+        for r in rates:
+            chart.append(f"{r['metric']:<{label_w}}  {base_name:<{run_w}}  "
+                         f"{_bar(r['base'])} {r['base']:.2f}")
+            mark = {"better": " ▲", "worse": " ▼"}.get(r["verdict"], "")
+            chart.append(f"{'':<{label_w}}  {cur_name:<{run_w}}  "
+                         f"{_bar(r['current'])} {r['current']:.2f}{mark}")
+        lines += ["", "Accuracy (0 to 1):", "", "```text", *chart, "```"]
+    return "\n".join(lines) + "\n"
+
+
+def to_markdown(report: dict, comparison: str | None = None) -> str:
     cls = report["classification"]
     preds = sorted({p for row in cls["confusion"].values() for p in row})
     lines = [
         "# Eval report", "",
         f"Documents: {report['documents']}", "",
+        *([comparison] if comparison else []),
         "## Classification", "",
         f"Accuracy: {cls['accuracy']}", "",
         "| true \\ predicted | " + " | ".join(preds) + " |",
