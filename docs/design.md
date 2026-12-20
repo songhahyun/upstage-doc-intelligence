@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | Status | Draft v0.1 |
-| Last updated | 2026-12-15 |
+| Last updated | 2026-12-20 |
 | Audience | Implementers (this repo), reviewers |
 
 This document splits the system into features (F1–F9). Each feature lists its goal, behavior, interfaces, data, UI, acceptance criteria, and dependencies, so it can be implemented and reviewed independently. Section 6 maps features to milestones.
 
-Items marked **[VERIFY]** depend on Upstage API details that must be confirmed against the console docs in milestone M0 before code is written against them.
+Upstage API details were confirmed in milestone M0; the findings, evidence and decisions are in [api-notes.md](api-notes.md).
 
 ---
 
@@ -39,7 +39,7 @@ Users upload a batch of document images. The system must:
 
 ### 1.4 Dataset
 
-`nn-auto-bench-ds` (invoice, receipt, passport, bank statement images). Statement-level field semantics (especially `deposit_amount`) are fixed in M0 after inspecting real samples.
+`nn-auto-bench-ds` (invoice, receipt, passport, bank statement images). Statement-level field semantics (especially `deposit_amount`) were fixed in M0 after inspecting real samples ([api-notes.md §6](api-notes.md#6-dataset-nn-auto-bench-ds)).
 
 ---
 
@@ -200,7 +200,8 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 
 **Behavior.**
 
-- Call Upstage Document Classify with the four labels **[VERIFY request/response shape and how custom labels are declared]**.
+- Call Upstage Document Classify (OpenAI-compatible chat completions, model `document-classify`; the image goes in `messages` as a base64 data URL). The four labels plus an `others` class are declared in `response_format` as a `json_schema` with one `const` and `description` per class. The label is `choices[0].message.content`; the 0–1 confidence is `confidence_score` in `tool_calls[0].function.arguments` (a JSON string). See [api-notes.md §1](api-notes.md#1-document-classify).
+- A result of `others` creates a `classification` review task regardless of confidence, because the API's behavior for unrelated images is undocumented (it returns the closest class).
 - Persist `cls_label_model` and `cls_confidence`.
 - If `cls_confidence < τ_cls` → create a `classification` review task and set `CLASSIFICATION_REVIEW`.
 - Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
@@ -209,7 +210,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 
 **Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
 
-**Acceptance criteria.** Labels outside the four categories are mapped to an `other`-style failure and sent to review; threshold boundary behavior is tested (`==` τ passes); human relabeling to `bank_statement` triggers extraction exactly once.
+**Acceptance criteria.** `others` and any label outside the four categories are sent to review; threshold boundary behavior is tested (`==` τ passes); human relabeling to `bank_statement` triggers extraction exactly once.
 
 **Depends on.** F1. **Used by.** F3, F5, F9.
 
@@ -226,15 +227,17 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 | `owner_name` | string | yes | yes |
 | `account_number` | string (the statement owner's own account) | yes | yes |
 | `balance` | decimal (printed statement balance) | no | yes |
-| `deposit_amount` | decimal | no | no — semantics fixed in M0 **[VERIFY]** |
+| `deposit_amount` | decimal: the **printed total of deposits for the period** (for example `Payments In`); review if it differs from the sum of `credit` | no | no |
 | `bank_name` | string | no | no (used only if enabled for the account key) |
-| `transactions[]` | `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
+| `transactions[]` | `row_type` (`opening` / `transaction` / `closing`), `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
+
+Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. The schema keeps document-level fields flat: IE allows no object at the first level.
 
 **Behavior.**
 
 1. Call Upstage OCR → words with text, confidence, bounding box.
-2. Call Upstage Information Extract with the schema and `location_granularity=word` **[VERIFY response structure, especially locations for nested `transactions[]` cells]**.
-3. Build a normalized `ExtractionResult`: for every field/cell, `value`, `ie_confidence`, word bounding boxes.
+2. Call Upstage Information Extract (model `information-extract`, `mode: standard`) with the schema and `extra_body={"location": true, "location_granularity": "word", "confidence": true}`. Locations and confidence come back in `tool_calls[0].function.arguments` (a JSON string) mirroring the schema, **one entry per field and per transaction cell**: `_value`, `confidence` (`high` / `low`), `page` (1-based) and `word_coordinates` (one 4-point box per word, 0–1 relative to the page). Unprinted values have no word boxes. See [api-notes.md §2](api-notes.md#2-information-extract).
+3. Build a normalized `ExtractionResult`: for every field/cell, `value`, `ie_confidence`, word bounding boxes. OCR boxes are in pixels, so a coordinate adapter divides them by the page width and height (OCR `pages[].id` is 0-based) before they are compared with IE boxes.
 4. Store raw result in the blob store; store masked/non-PII values and confidences in `extracted_fields`.
 
 **Interfaces.** `clients/upstage_ocr.py`, `clients/upstage_extract.py`, `pipeline/steps/extract.py`.
@@ -251,7 +254,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 
 **Rule.** A field or transaction cell `needs_review` if any of:
 
-1. `ie_confidence < τ_ie`
+1. `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
 2. matched OCR word confidence `< τ_ocr`
 3. **grounding mismatch** — the extracted value does not match the OCR text inside its bounding box (after normalization)
 4. format validation failure (account number format, amount parseable and non-negative, valid date, non-empty name)
@@ -260,7 +263,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 
 A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
 
-**Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ie = 0.90`, `τ_ocr = 0.85`.
+**Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.85`.
 
 **Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format checks, `reconcile_running_balance`), `pipeline/steps/gate.py`.
 
@@ -332,10 +335,10 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 - Every external call goes through a wrapper that writes one `api_calls` row per attempt (including failures and retries).
 - **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`.
-- **Cost.** No public usage/billing query API was found when this spec was written **[VERIFY in console docs]**, so cost is a **proxy**: `pages_billed × per-page rate` for Document AI, and `tokens × per-token rate` for Solar.
+- **Cost.** Upstage has no usage/billing query API (usage and invoices are console-only; checked in M0, [api-notes.md §4](api-notes.md#4-billing-and-usage)), so cost is a **proxy**: `pages_billed × per-page rate` for Document AI, and `tokens × per-token rate` for Solar.
   - Rates come from `config/pricing.yaml` with `version`, `source_url`, and an as-of date. Rates in the repo were copied from the public price page and must be re-verified before reporting.
-  - `pages_billed` comes from the response if present, else from the input page count.
-  - If a call uses an automatic Standard/Enhanced mode and the applied tier is not reported, store `est_cost_usd` (Standard) and `est_cost_usd_max` (Enhanced) and display a range labeled *estimated*.
+  - `pages_billed` comes from the response if present (OCR `numBilledPages`), else from the input page count (Classify and IE report tokens only).
+  - IE is called in `standard` mode explicitly, so its tier and cost are known. If a call ever uses an automatic Standard/Enhanced mode and the applied tier is not reported, store `est_cost_usd` (Standard) and `est_cost_usd_max` (Enhanced) and display a range labeled *estimated*.
 - `CostProvider` interface with `ProxyCostProvider` now; an `UpstageBillingProvider` can be added later and used to reconcile against the proxy.
 - `stage_timer` records `processing_events` (machine time only; human waiting time is tracked separately via review task timestamps).
 
@@ -405,7 +408,7 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 |---|---|
 | `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
 | `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
-| `TAU_CLS`, `TAU_IE`, `TAU_OCR` | thresholds |
+| `TAU_CLS`, `TAU_OCR` | thresholds (IE confidence is `high` / `low`, so there is no `TAU_IE`) |
 | `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |
 | `DATABASE_URL`, `BLOB_DIR`, `BLOB_TTL_HOURS` | storage |
 | `MAX_CONCURRENCY` | parallel documents |
@@ -428,7 +431,7 @@ Errors are recorded with `error_code` and `failed_stage` on the document; the ba
 
 | # | Milestone | Features | Exit criteria |
 |---|---|---|---|
-| M0 | API and data verification | — | Resolve every **[VERIFY]** item (§8); save real response fixtures; pick `deposit_amount` semantics; decide `bank_name` usage |
+| M0 | API and data verification | — | Resolve every open API question (§8); save real response fixtures; pick `deposit_amount` semantics; decide `bank_name` usage |
 | M1 | Skeleton, upload, dedupe | F1 (file level) | Batch upload works; duplicate file alert end-to-end with no API call |
 | M2 | Classification and review | F2, F5 (classification) | Low-confidence documents reach the queue and resume after labeling |
 | M3 | Extraction and gate | F3, F4 | Fixture-based extraction and all gate rules tested |
