@@ -189,3 +189,20 @@ def test_comparison_against_an_earlier_run():
     assert "```text" in text  # accuracy bar chart
     assert to_markdown(cur, text).index("## Compared") < to_markdown(cur, text).index(
         "## Classification")
+
+
+def test_run_times_table():
+    from docflow.evals.scoring import run_times_markdown
+
+    times = {
+        "api_called": ["2026-12-20T17:49:32+09:00", "2026-12-20T17:50:45+09:00"],
+        "predictions_built": "2026-12-20T17:50:48+09:00",
+        "scored": "2026-12-21T09:00:00+09:00",
+    }
+    text = run_times_markdown(times)
+    assert "| When | UTC+09:00 |" in text
+    assert "| API called | 2026-12-20 17:49:32 – 17:50:45 |" in text
+    assert "| Scored | 2026-12-21 09:00:00 |" in text
+    assert "unknown" in run_times_markdown({**times, "api_called": None})
+    report = aggregate([score_document(GT, _pred())])
+    assert "| When |" in to_markdown({**report, "run_times": times})

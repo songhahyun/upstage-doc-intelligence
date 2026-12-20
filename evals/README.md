@@ -23,7 +23,7 @@ Scoring code: `backend/src/docflow/evals/` (`normalize.py`, `scoring.py`), teste
 
 ## Run log
 
-One summary per API run: conditions, results, error cases, and the code changes they led to. Raw outputs stay in `data/eval_runs/` (gitignored).
+One summary per API run: conditions, results, error cases, and the code changes they led to. Every run report and summary states the date and time (with the UTC offset) when the API was called; `report.md` gets them from `score_eval.py`, and sections added by hand carry their own date and time. Raw outputs stay in `data/eval_runs/` (gitignored).
 
 | Run | Date | Summary |
 |---|---|---|

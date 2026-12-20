@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 
 from docflow.evals.normalize import (
@@ -480,12 +481,42 @@ def comparison_markdown(base_name: str, base: dict, cur_name: str, cur: dict) ->
     return "\n".join(lines) + "\n"
 
 
+def _when(iso: str) -> datetime:
+    return datetime.fromisoformat(iso)
+
+
+def run_times_markdown(times: dict) -> str:
+    """The "when" table at the top of report.md (times as score_eval.run_times gives them)."""
+    def stamp(iso: str | None, base: str | None = None) -> str:
+        if iso is None:
+            return "unknown"
+        t = _when(iso)
+        if base is not None and _when(base).date() == t.date():
+            return t.strftime("%H:%M:%S")
+        return t.strftime("%Y-%m-%d %H:%M:%S")
+
+    called = times.get("api_called")
+    zone = next(
+        (_when(t).strftime("UTC%z") for t in [*(called or []), times.get("scored")] if t), ""
+    )
+    zone = f"{zone[:-2]}:{zone[-2:]}" if zone else ""
+    rows = [
+        ("API called", "unknown (no response times in raw/)" if not called
+         else f"{stamp(called[0])} – {stamp(called[1], called[0])}"),
+        ("Predictions built", stamp(times.get("predictions_built"))),
+        ("Scored", stamp(times.get("scored"))),
+    ]
+    lines = ["| When | " + zone + " |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)]
+    return "\n".join(lines) + "\n"
+
+
 def to_markdown(report: dict, comparison: str | None = None) -> str:
     cls = report["classification"]
     preds = sorted({p for row in cls["confusion"].values() for p in row})
     lines = [
         "# Eval report", "",
         f"Documents: {report['documents']}", "",
+        *([run_times_markdown(report["run_times"])] if report.get("run_times") else []),
         *([comparison] if comparison else []),
         "## Classification", "",
         f"Accuracy: {cls['accuracy']}", "",
