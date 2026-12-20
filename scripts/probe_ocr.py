@@ -9,7 +9,6 @@ from __future__ import annotations
 import sys
 
 import httpx
-
 from _probe_common import TIMEOUT, sample_paths, save_fixture, settings
 
 

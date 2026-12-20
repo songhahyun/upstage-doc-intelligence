@@ -13,7 +13,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 ## How to probe
 
 1. Run the throwaway scripts in `scripts/` (`probe_classify.py`, `probe_ocr.py`, `probe_extract.py`; shared code in `_probe_common.py`) with 3–5 sample images, including at least one bank statement, for example `python scripts/probe_classify.py data/dataset/a.jpg data/dataset/b.jpg`. They read `UPSTAGE_API_KEY` from `.env`. The Classify and IE paths (`…/chat/completions`) are inferred from the OpenAI SDK `base_url`; confirm them on the first run.
-2. Save raw responses to `backend/tests/fixtures/upstage/<api>_<sample>.json`. These become the fixtures for all later tests.
+2. Save raw responses to `data/fixtures/upstage/<api>_<sample>.json` (gitignored: they hold names and account numbers). Tests that need a fixture in CI get a redacted copy under `backend/tests/fixtures/`.
 3. Before committing fixtures: check the dataset license, make sure no personal data from a real person is included, and confirm no API key appears in any saved file or script.
 4. Record the answers below. Each answer needs a fixture path or a docs link as evidence.
 
@@ -41,16 +41,16 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - 🔬 No-match behavior is **not documented**: the model "returns the class with the highest score". The docs' examples add an `others` class. ⚠️ `design.md` lists four labels only; see the decision table.
 - Limits: synchronous only; JPEG, PNG, BMP, PDF, TIFF, HEIC, DOCX, PPTX, XLSX, HWP, HWPX; 50 MB; pages after the first 100 are dropped silently; 200 M pixels per page; 100 RPM.
 
-**Evidence:** [Document classification](https://console.upstage.ai/docs/capabilities/classify/document-classification), [Model: document-classify](https://console.upstage.ai/docs/models/document-classify). Fixtures: pending.
+**Evidence:** [Document classification](https://console.upstage.ai/docs/capabilities/classify/document-classification), [Model: document-classify](https://console.upstage.ai/docs/models/document-classify). Fixtures: `data/fixtures/upstage/classify_*.json` (5 samples, 2026-12-18): all five labels correct, `confidence_score` 0.98–0.99, plus an undocumented `"confidence": "high"`; the `…/chat/completions` path works.
 **Design impact:** F2 threshold routing (`τ_cls`), `classification_policy.py`. A numeric 0–1 confidence exists, so `τ_cls` routing works as designed. The client must parse `tool_calls[0].function.arguments` (it is a JSON string in raw HTTP; check this in the fixture).
 
 ## 2. Information Extract
 
 - [x] Request format: how the schema is declared (field names, types, nested arrays for `transactions[]`)
 - [x] Allowed values of `location_granularity`; exact location format at word level (page, bounding box shape, units)
-- [x] Locations for **nested array cells** (each transaction's date, description, debit, credit, balance), or only for the row, or none — per cell; exact JSON shape 🔬
-- [x] Per-field **confidence**: returned for document-level fields? ⚠️ `high`/`low` only, threshold undisclosed; for nested cells? 🔬
-- [ ] Behavior when a field is absent from the image (null, empty, omitted) 🔬
+- [x] Locations for **nested array cells** (each transaction's date, description, debit, credit, balance), or only for the row, or none — per cell, through `word_coordinates` only (probed 2026-12-18)
+- [x] Per-field **confidence**: returned for document-level fields? ⚠️ `high`/`low` only, threshold undisclosed; for nested cells? yes, per cell (probed)
+- [x] Behavior when a field is absent from the image (null, empty, omitted) — `""` for strings, `0` for numbers, never omitted (probed)
 
 **Finding:**
 - ✅ OpenAI Chat Completions compatible. Sync: base URL `https://api.upstage.ai/v1/information-extraction`, model `information-extract` (alias of `information-extract-261113`). The file goes in `messages` as a base64 data URL, the same way as Classify. Result: `choices[0].message.content`, a JSON string that "strictly follows the user input schema".
@@ -61,17 +61,26 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
   - `word`: "the word-level coordinates of the specific words referenced by the extracted value". Key: `word_coordinates` (a list of 4-point boxes, one per word). The prose says `word` also includes `coordinates`, but the example shows only `word_coordinates`; the fixture will settle this.
   - `all`: both `coordinates` and `word_coordinates`.
   - Coordinates are "relative values (0.0 to 1.0) based on the page size". 🔬 The docs do not state the origin, the point order (the example reads top-left, top-right, bottom-right, bottom-left) or whether `page` is 1-based.
-- ✅ Locations for values **inside `transactions[]`** are given **per cell** (date, description, debit, credit, balance each get their own location): `element` mode covers table cells, and the docs' visualization code walks lists inside `additional_values` recursively. 🔬 The page has no array example, so the exact shape (assumed: `"transactions": [{"date": {"_value", "page", "coordinates", "word_coordinates"}, …}, …]`) must be confirmed with `probe_extract.py`.
-- ⚠️ Confidence: `extra_body={"confidence": true}` returns `"confidence": "high" | "low"`, which is **categorical, not a number**. The threshold behind it is **not disclosed** ("Confidence is subjective to the model … should be used just as a heuristic"), so users cannot tune it. Whether nested cells get a confidence, and whether `confidence` and `location` can be combined in one request, is not documented 🔬.
+- ✅ Probe results (`data/fixtures/upstage/extract_*.json`, 2 statements, `location_granularity=all`, `confidence=true`):
+  - Shape: `additional_values` (a JSON **string** in `tool_calls[0].function.arguments`) mirrors the schema: `"transactions": [{"date": {"_value", "confidence", "page", "coordinates", "word_coordinates"}, …}, …]`. Every cell gets its own entry.
+  - ⚠️ **`coordinates` is the enclosing layout element, not the cell**: for table cells it is the whole table (75 cells share 2–3 boxes), for header fields the whole header block. It is 18–469× the area of the word boxes. Correction to the reading above.
+  - **`word_coordinates` is exact**: the OCR words inside each word box are exactly the extracted value (`AHMAD MUSTAPHA DAFER`, `1,000,000,000.00`). Use it for highlights and grounding.
+  - A value that is not printed (blank cell, empty string) has no word boxes, `page: -1` or an unrelated element box.
+  - A value printed twice can get a word box at each place: HSBC debits `102,000,000` and `200,000.00` also appear in the description column, and both boxes came back. Grounding (`docflow.domain.grounding`) counts a value as grounded when each box holds the whole value; a joined value read from one box (the HSBC `deposit_amount`) stays a mismatch.
+  - IE word boxes equal OCR pixel boxes divided by the page width/height within 0.0005: one coordinate system after normalizing.
+  - Blank cells come back as `0` with a `number` type and as `""` with a `string` type; fields are never omitted. **Amounts are now `string`** in the schema (decision table).
+  - The response has an undocumented top-level `split_page_ranges` and no page count.
+  - Errors the probe surfaced: HSBC `deposit_amount` 608,201,000 (`low`) while its word box points at the printed `€90,000,000`, so a grounding check catches it; a `Paid In` amount read as a debit (`high`) because the description says "Withdrawal…Cash Debit", which only the running-balance check catches; summary rows (B/F, End balance) returned as transaction rows.
+- ⚠️ Confidence: `extra_body={"confidence": true}` returns `"confidence": "high" | "low"`, which is **categorical, not a number**. The threshold behind it is **not disclosed** ("Confidence is subjective to the model … should be used just as a heuristic"), so users cannot tune it. Probed: nested cells get a confidence, and `confidence` and `location` combine in one request. Of 130 cells all were `high`, including a wrong one; one top-level field was `low` and wrong.
 - 🔬 Absent fields: not documented.
 - Modes: `mode: "standard"` (default) or `"enhanced"` (Beta, costs more). An auto mode appears on the price page only.
 - Limits (sync): 100 pages, 50 MB, 200 M pixels per page; 1 RPS (async: 2 RPS, 1,000 pages per document, 20 documents per job). `usage` reports tokens only; there is no page count.
 - Schema generation: `POST /v1/information-extraction/schema-generation` (up to 3 sample files). Useful for drafting the bank-statement schema.
 
-**Evidence:** [Universal extraction](https://console.upstage.ai/docs/capabilities/information-extraction/universal-information-extraction), [Writing a schema](https://console.upstage.ai/docs/capabilities/extract/writing-a-schema), [Location coordinates](https://console.upstage.ai/docs/capabilities/extract/location-coordinates), [Confidence](https://console.upstage.ai/docs/capabilities/extract/confidence), [Async](https://console.upstage.ai/docs/capabilities/extract/universal-extraction-async). Fixtures: pending.
+**Evidence:** [Universal extraction](https://console.upstage.ai/docs/capabilities/information-extraction/universal-information-extraction), [Writing a schema](https://console.upstage.ai/docs/capabilities/extract/writing-a-schema), [Location coordinates](https://console.upstage.ai/docs/capabilities/extract/location-coordinates), [Confidence](https://console.upstage.ai/docs/capabilities/extract/confidence), [Async](https://console.upstage.ai/docs/capabilities/extract/universal-extraction-async). Fixtures: `data/fixtures/upstage/extract_*.json` (2 statements, 2026-12-18, `number` amounts; re-probe with the `string` schema).
 **Design impact:** F3 `ExtractionResult`, F4 rules 1–3, F5 highlight granularity.
 - ⚠️ F4 rule 1 (`ie_confidence < τ_ie`) cannot work as written, because there is no number to compare and the model's own cut-off is hidden. See the decision table.
-- F5 can highlight each transaction cell, as designed; the row-level fallback is not needed. Use `location_granularity=all`: `coordinates` for the cell highlight, `word_coordinates` for the F4 grounding match against OCR words.
+- F5 can highlight each transaction cell, as designed; the row-level fallback is not needed. Use **`word_coordinates`** for both the highlight and the F4 grounding match; `coordinates` (the enclosing block) is context at most. `location_granularity=word` is enough.
 - ⚠️ The schema must keep document-level fields flat at the first level; there can be no top-level `account: {…}` object.
 
 ## 3. Document OCR
@@ -88,7 +97,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - Formats: JPEG, PNG, BMP, TIFF, HEIC, PDF, DOCX, PPTX, XLSX, HWP, HWPX (the requirements page also lists WEBP, DOC, XLS and others, and the two pages disagree). 100 MB; sync 100 pages (413 beyond that).
 - Related: Document Parse (same URL, `model=document-parse`) returns 0–1 `coordinates` per element and optional words (`words=true`). Use it only if OCR grouping turns out to be insufficient.
 
-**Evidence:** [Document OCR](https://console.upstage.ai/docs/capabilities/parse/document-ocr), [API reference: Document OCR](https://console.upstage.ai/api/parse/document-ocr), [Model: document-ocr](https://console.upstage.ai/docs/models/document-ocr). Fixtures: pending.
+**Evidence:** [Document OCR](https://console.upstage.ai/docs/capabilities/parse/document-ocr), [API reference: Document OCR](https://console.upstage.ai/api/parse/document-ocr), [Model: document-ocr](https://console.upstage.ai/docs/models/document-ocr). Fixtures: `data/fixtures/upstage/ocr_*.json` (2 statements, 2026-12-18): pixel coordinates confirmed (`numBilledPages` 1; `pages[].id` is 0-based while IE `page` is 1-based).
 **Design impact:** F4 grounding check (matching OCR words inside an IE box), F5 overlay rendering. A coordinate adapter module is required.
 
 ## 4. Billing and usage
@@ -127,16 +136,20 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 ## 6. Dataset (`nn-auto-bench-ds`)
 
 - [x] Where and how to download it; license terms for committing samples ⚠️
-- [ ] Count per category; are ground-truth labels available? (labels: yes; counts 🔬)
-- [ ] Bank statements: which fields are printed (owner, account number, balance, deposit amount, bank name, transaction table)? 🔬
-- [ ] Are transaction tables present, and in which order (oldest first or newest first)? 🔬
+- [x] Count per category; are ground-truth labels available? (fields yes, tables no)
+- [ ] Bank statements: which fields are printed (owner, account number, balance, deposit amount, bank name, transaction table)? (labels counted; images: 2 of 32 checked)
+- [ ] Are transaction tables present, and in which order (oldest first or newest first)? (2 of 32 checked: present, oldest first)
 - [ ] Image quality range (resolution, skew, handwriting) that the thresholds must handle 🔬
 
 **Finding:**
 - Hugging Face `nanonets/nn-auto-bench-ds`, `load_dataset("nanonets/nn-auto-bench-ds")`, one `train` split, about 713 MB, 1K–10K rows (the card summary says about 1,000 documents). Languages: English, German, Arabic. The web viewer is broken (`ArrowNotImplementedError`), so inspect files locally.
 - Columns: `image_path`, `image`, `content`, `accepted` (ground truth: `{"fields": {<name>: {"value": …}}}`), `Queried_labels`, `Queried_col_headers`, `ctx_1*` (a context example). Line items appear as tables (`items_description`, `unit_price`, …).
 - ⚠️ License: the card says **MIT**, but it aggregates upstream sets (RVL-CDIP Invoice, FATURA, German Invoices, Personal Financial Dataset for India, Find It Again, generated and synthetic passports) whose own terms are not stated. Do not assume MIT covers the images. Passports appear synthetic; real-vs-synthetic status for the other sources is not stated.
-- 🔬 Bank-statement presence, fields and per-category counts are not visible on the card. Download, then count by `Queried_labels` and inspect the statements (this is the `download_dataset.py` TODO).
+- ✅ `metadata.jsonl` (3.9 MB, 1,000 rows) holds every label without the images. There is no category column; inferring it from `Queried_labels` (a Python-literal string) gives **invoice 492, receipt 459, bank_statement 32, passport 17**. Only 32 statements limits how far thresholds can be tuned on this dataset.
+- ✅ `accepted.tables` is empty in **all 1,000 rows**: there are no transaction labels, so transactions must be labeled by hand (`evals/LABELING.md`).
+- Statement field labels (count out of 32): `bank_name` 28, `account_number` 26, `statement_period` 24, `account_name` 22, `closing_balance` 17, … There is no deposit-total label. Labels contain OCR slips (`lakovos` for `Iakovos`); treat them as drafts.
+- Some images appear only as a context example (`ctx_1_image_path`) of another row, for example sample `00898408`.
+- Two sample statements (`00898408`, `2a28148b`): transaction tables are present, **oldest first**, with summary rows (B/F, Start, End balance). Amounts mix separators (`3.240.000.000.00`, `502.941.139`), and dates are sometimes printed **without a year** (`1 Sept.`). The HSBC sample is internally inconsistent, as printed: the 19 Nov balance breaks the running balance (1 of 8 steps), and its summary box disagrees with the table (start balance, paid-in total) and has no end balance. Low resolution makes `60.000.00` look like `60.000.000`. Resolved: `Transaction.date` is now `PartialDate` (`domain/partial_date.py`), which holds `YYYY-MM-DD` or a yearless `--MM-DD` and keeps existing fingerprints for full dates. Resolving a missing year from the statement period is left for later.
 - The Upstage cookbook does not reference this dataset.
 
 **Evidence:** [Dataset card](https://huggingface.co/datasets/nanonets/nn-auto-bench-ds).
@@ -148,7 +161,8 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 | Decision | Options | Decision | Rationale |
 |---|---|---|---|
-| `deposit_amount` meaning | total deposits in the statement period / a single deposit / drop the field | | after inspecting statements (§6) |
+| `deposit_amount` meaning | total deposits in the statement period / a single deposit / drop the field | **printed total of deposits for the period**; review if it differs from the sum of credits (2026-12-18) | samples print it (`Payments In`, `Paid in`) but one disagrees with its own table; keep what is printed and let a validator (`check_deposit_total`) catch the conflict |
+| Messy documents in evals (new) | drop them / keep and tag | **keep and tag** (`quality_flags`, `expected_review`; 2026-12-18) | catching inconsistent documents is the gate's job; report `clean` and per-flag slices beside `all`; exclude only when the true values cannot be read, and report the count |
 | `bank_name` in the account key | exclude (default) / include | | |
 | Required fields (force review if missing) | `owner_name`, `account_number`, `balance` (default) + others | | |
 | Initial thresholds | `τ_cls`, `τ_ie`, `τ_ocr` (defaults 0.90 / 0.90 / 0.85) | | `τ_ie` has no numeric input (§2) |
@@ -156,13 +170,16 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 | `others` class in Classify (new) | add `others` → route to classification review / four labels only, rely on `τ_cls` | **add `others`** → `classification` review (2026-12-17) | no-match behavior is undocumented; the official examples use `others` |
 | Solar model (new) | `solar-mini-4-5` / `solar-pro-4` | **`solar-mini-4-5`** (2026-12-17) | cheapest current model; enough for a narrative; `solar-mini-4` ends 2026-12-30 |
 | IE mode (new) | `standard` fixed / `enhanced` / auto | | fixed `standard` makes cost exact |
+| Balance rows in `transactions[]` (new) | exclude them / keep them with a row type | **keep, with `row_type` `opening` / `transaction` / `closing`** (2026-12-19) | the model returns them anyway; the opening row lets the running-balance check cover the first movement; only `transaction` rows are persisted |
+| IE amount type (new) | `number` / `["number","null"]` / `string` | **`string`, as printed** (2026-12-19) | `number` turns blank cells into `0`; the printed text is what grounding compares with OCR; parsing is ours (`normalize_amount`) |
+| IE `low` on an empty optional field (new) | review / no review | **no review**; required fields are reviewed when empty anyway (2026-12-19) | eval run `second`: a correctly empty `bank_name` came back `low` and sent a consistent statement to review |
 
 ## Fallbacks if something is not available
 
 | If this is missing | Then | Status (docs, 2026-12-17) |
 |---|---|---|
-| Locations for nested transaction cells | Highlight at **row level**; keep word-level highlights for document-level fields; update F5 and the review UI scope | not needed: per-cell locations (shape to confirm in fixture) |
-| Per-field IE confidence for nested cells | Gate transaction cells on OCR word confidence + grounding + balance reconciliation only | undocumented, probe |
+| Locations for nested transaction cells | Highlight at **row level**; keep word-level highlights for document-level fields; update F5 and the review UI scope | not needed: per-cell `word_coordinates` (probed) |
+| Per-field IE confidence for nested cells | Gate transaction cells on OCR word confidence + grounding + balance reconciliation only | not needed: returned per cell (probed), but weak: a wrong cell was `high` |
 | IE and OCR coordinates differ | Normalize both to a page-relative scale in one adapter module before matching | **applies**: IE 0–1, OCR pixels |
 | Classify confidence is not returned | Revisit F2: there is no threshold to route on; consider a different routing signal before building F2 | not needed: `confidence_score` 0–1 |
 | Billed pages in responses | Use the input page count | **applies** to Classify and IE |

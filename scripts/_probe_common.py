@@ -1,7 +1,8 @@
 """Shared helpers for the M0 probe scripts (throwaway; see docs/api-notes.md).
 
 Reads UPSTAGE_API_KEY / UPSTAGE_BASE_URL from the environment or ./.env and saves
-raw responses to backend/tests/fixtures/upstage/<api>_<sample>.json.
+raw responses to data/fixtures/upstage/<api>_<sample>.json (gitignored: they hold
+personal data from the sample documents).
 Only the response body is saved, never request headers, so the key cannot leak.
 """
 
@@ -16,7 +17,7 @@ from pathlib import Path
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FIXTURE_DIR = REPO_ROOT / "backend" / "tests" / "fixtures" / "upstage"
+FIXTURE_DIR = REPO_ROOT / "data" / "fixtures" / "upstage"
 TIMEOUT = httpx.Timeout(120.0)
 
 
