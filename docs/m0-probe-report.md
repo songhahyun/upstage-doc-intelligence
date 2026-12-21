@@ -8,106 +8,41 @@ Real API responses for the nine probe images used in milestone M0. Findings and 
 | Models | `document-classify-261113`, `information-extract-261113`, `ocr-260930` |
 | Scripts | `scripts/probe_classify.py`, `scripts/probe_extract.py`, `scripts/probe_ocr.py` |
 | Raw responses | `data/fixtures/upstage/` (local, gitignored) |
-| Images | originals in `data/probe_images/dataset/` and `data/probe_images/others/` (local, gitignored); copies below are resized to 1200 px on the long side |
+| Images | originals in `data/probe_images/dataset/` and `data/probe_images/others/` (local, gitignored); the copies here are 1200 px on the long side: click a thumbnail to open it |
 
-Classify used five classes: `invoice`, `receipt`, `passport`, `bank_statement`, `others` (descriptions in `scripts/probe_classify.py`).
-
-## Summary
-
-| Image | Expected | Classify | `confidence_score` | `prompt_tokens` | Other calls |
-|---|---|---|---|---|---|
-| [dataset `004f2823`](#dataset-004f2823-invoice) | invoice | `invoice` | 0.98 | 930 | — |
-| [dataset `01f581a9`](#dataset-01f581a9-receipt) | receipt | `receipt` | 0.99 | 752 | — |
-| [dataset `313f902c`](#dataset-313f902c-passport) | passport | `passport` | 0.99 | 857 | — |
-| [dataset `00898408`](#dataset-00898408-bank-statement) | bank_statement | `bank_statement` | 0.98 | 1,852 | IE, OCR |
-| [dataset `2a28148b`](#dataset-2a28148b-bank-statement) | bank_statement | `bank_statement` | 0.98 | 1,584 | IE, OCR |
-| [cat photo](#cat-photo) | others | **HTTP 400** (no text) | — | — | — |
-| [chalkboard menu](#chalkboard-menu) | others | `others` | 0.95 | 814 | — |
-| [business card](#business-card) | others | `others` | 0.95 | 616 | — |
-| [electricity bill](#electricity-bill) | others or invoice | `invoice` | 0.94 | 3,070 | — |
-
-Every response also carried `"confidence": "high"`.
-
-What this shows:
-
-- All five dataset samples were labeled correctly at 0.98–0.99.
-- Documents of other types go to `others` at 0.95, **above `τ_cls = 0.90`**, so `others` is routed to review regardless of confidence (design F2).
-- An image with **no text is rejected with HTTP 400**, not labeled. Decision: classification review with reason `no_text`.
-- A utility bill is labeled `invoice`. In this pipeline that ends in `DONE_UNSUPPORTED`, so it costs nothing extra.
+Classify used five classes: `invoice`, `receipt`, `passport`, `bank_statement`, `others` (descriptions in `scripts/probe_classify.py`). Every successful response also carried `"confidence": "high"`.
 
 ## Dataset samples (`nn-auto-bench-ds`)
 
-### Dataset `004f2823` (invoice)
+| Image | Sample | Expected | Classify | `confidence_score` | `prompt_tokens` | OCR and IE |
+|---|---|---|---|---|---|---|
+| <a href="assets/m0-probe/dataset-004f2823-invoice.jpg"><img src="assets/m0-probe/dataset-004f2823-invoice.jpg" width="140" alt="Typed invoice"></a> | `004f2823` | invoice | `invoice` | 0.98 | 930 | — |
+| <a href="assets/m0-probe/dataset-01f581a9-receipt.jpg"><img src="assets/m0-probe/dataset-01f581a9-receipt.jpg" width="140" alt="Restaurant receipt"></a> | `01f581a9` | receipt | `receipt` | 0.99 | 752 | — |
+| <a href="assets/m0-probe/dataset-313f902c-passport.jpg"><img src="assets/m0-probe/dataset-313f902c-passport.jpg" width="140" alt="Passport data page"></a> | `313f902c` | passport | `passport` | 0.99 | 857 | — |
+| <a href="assets/m0-probe/dataset-00898408-bank-statement.jpg"><img src="assets/m0-probe/dataset-00898408-bank-statement.jpg" width="140" alt="Bank statement"></a> | `00898408` | bank_statement | `bank_statement` | 0.98 | 1,852 | OCR: 247 words, confidence 0.998, 1 billed page. IE: 5 fields + 15 rows × 5 cells, all `high`; `bank_name` empty (only the BIC is printed) |
+| <a href="assets/m0-probe/dataset-2a28148b-bank-statement.jpg"><img src="assets/m0-probe/dataset-2a28148b-bank-statement.jpg" width="140" alt="HSBC bank statement"></a> | `2a28148b` | bank_statement | `bank_statement` | 0.98 | 1,584 | OCR: 204 words, confidence 0.988, 1 billed page. IE: 5 fields + 11 rows × 5 cells; one `low` (`deposit_amount`, wrong) |
 
-![Typed invoice with stamps and handwriting](assets/m0-probe/dataset-004f2823-invoice.jpg)
-
-Classify: `invoice`, 0.98. A 1994 typed invoice with received stamps and handwritten notes.
-
-### Dataset `01f581a9` (receipt)
-
-![Thermal restaurant receipt](assets/m0-probe/dataset-01f581a9-receipt.jpg)
-
-Classify: `receipt`, 0.99. A thermal receipt from a restaurant, slightly faded at the bottom.
-
-### Dataset `313f902c` (passport)
-
-![Passport data page on a cloth background](assets/m0-probe/dataset-313f902c-passport.jpg)
-
-Classify: `passport`, 0.99. A passport data page with a machine-readable zone, photographed on cloth.
-
-### Dataset `00898408` (bank statement)
-
-![Bank statement with a transaction table](assets/m0-probe/dataset-00898408-bank-statement.jpg)
-
-| Call | Result |
-|---|---|
-| Classify | `bank_statement`, 0.98 |
-| OCR | 247 words, page confidence 0.998, `numBilledPages` 1, page 800×1035 px |
-| IE (`location_granularity=all`, `confidence=true`, amounts as `number`) | 5 fields and 15 rows × 5 cells; every confidence `high`; `bank_name` empty (no bank name is printed as such, only the BIC `HSBCGB2LXXX`); `prompt_tokens` 6,080, `completion_tokens` 2,568 |
-
-### Dataset `2a28148b` (bank statement)
-
-![HSBC statement with a summary box and transactions](assets/m0-probe/dataset-2a28148b-bank-statement.jpg)
-
-| Call | Result |
-|---|---|
-| Classify | `bank_statement`, 0.98 |
-| OCR | 204 words, page confidence 0.988, `numBilledPages` 1, page 829×952 px |
-| IE (same request) | 5 fields and 11 rows × 5 cells; one `low`: `deposit_amount`; `prompt_tokens` 5,480, `completion_tokens` 1,861 |
-
-Errors found in this IE response (details in [api-notes.md §2](api-notes.md#2-information-extract)):
-
-- `deposit_amount` 608,201,000 (`low`) while its word box points at the printed `€90,000,000`. Grounding catches it.
-- A `Paid In` amount read as a debit (`high`), because the description says "Withdrawal … Cash Debit". Only the running-balance check catches it.
-- Summary rows (Start balance, End balance) returned as transactions. These are now kept with `row_type`.
-
-The printed statement is itself inconsistent: the 19 Nov balance breaks the running balance, and the summary box disagrees with the table.
+- All five were labeled correctly at 0.98–0.99.
+- IE was called with `location_granularity=all`, `confidence=true` and amounts as `number` (tokens: 6,080 / 2,568 and 5,480 / 1,861 prompt / completion).
+- Errors in the `2a28148b` IE response ([api-notes.md §2](api-notes.md#2-information-extract)):
+  - `deposit_amount` 608,201,000 (`low`), while its word box points at the printed `€90,000,000`. Grounding catches it.
+  - A `Paid In` amount read as a debit (`high`), because the description says "Withdrawal … Cash Debit". Only the running-balance check catches it.
+  - Summary rows (Start balance, End balance) came back as transactions. They are now kept with `row_type`.
+- The `2a28148b` statement is itself inconsistent as printed: the 19 Nov balance breaks the running balance, and the summary box disagrees with the table.
 
 ## Unrelated images (Wikimedia Commons)
 
-### Cat photo
+| Image | Sample | Expected | Classify | `confidence_score` | `prompt_tokens` |
+|---|---|---|---|---|---|
+| <a href="assets/m0-probe/others-cat.jpg"><img src="assets/m0-probe/others-cat.jpg" width="140" alt="Cat photo"></a> | cat photo | others | **HTTP 400** `invalid_request_error`: `[Input Error] No text elements were detected in the input file.` | — | — |
+| <a href="assets/m0-probe/others-menu.jpg"><img src="assets/m0-probe/others-menu.jpg" width="140" alt="Chalkboard menu"></a> | handwritten menu on a chalkboard | others | `others` | 0.95 | 814 |
+| <a href="assets/m0-probe/others-business-card.jpg"><img src="assets/m0-probe/others-business-card.jpg" width="140" alt="Business card"></a> | business card | others | `others` | 0.95 | 616 |
+| <a href="assets/m0-probe/others-electricity-bill.jpg"><img src="assets/m0-probe/others-electricity-bill.jpg" width="140" alt="Electricity bill"></a> | Greek electricity bill (account details blanked by the uploader) | others or invoice | `invoice` | 0.94 | 3,070 |
 
-![Tabby cat sitting on a wall](assets/m0-probe/others-cat.jpg)
-
-Classify: **HTTP 400** `invalid_request_error`, `[Input Error] No text elements were detected in the input file.`
-
-### Chalkboard menu
-
-![Handwritten restaurant menu on a chalkboard](assets/m0-probe/others-menu.jpg)
-
-Classify: `others`, 0.95. Handwritten with prices, but not read as a receipt.
-
-### Business card
-
-![Hair salon business card](assets/m0-probe/others-business-card.jpg)
-
-Classify: `others`, 0.95.
-
-### Electricity bill
-
-![Greek electricity bill](assets/m0-probe/others-electricity-bill.jpg)
-
-Classify: `invoice`, 0.94. The closest of the five classes; the account details were already blanked by the uploader.
+- An image with **no text is rejected with HTTP 400**, not labeled. Decision: classification review with reason `no_text`.
+- Documents of other types go to `others` at 0.95, **above `τ_cls = 0.90`**, so `others` is routed to review regardless of confidence (design F2).
+- A utility bill is labeled `invoice`. In this pipeline that ends in `DONE_UNSUPPORTED`, so it costs nothing extra.
+- The menu has prices and handwriting but was not read as a receipt.
 
 ## Image sources and licenses
 
