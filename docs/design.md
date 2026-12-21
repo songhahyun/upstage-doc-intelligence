@@ -201,7 +201,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 **Behavior.**
 
 - Call Upstage Document Classify (OpenAI-compatible chat completions, model `document-classify`; the image goes in `messages` as a base64 data URL). The four labels plus an `others` class are declared in `response_format` as a `json_schema` with one `const` and `description` per class. The label is `choices[0].message.content`; the 0–1 confidence is `confidence_score` in `tool_calls[0].function.arguments` (a JSON object here, a string in IE; accept both). See [api-notes.md §1](api-notes.md#1-document-classify).
-- An image with no text is rejected with HTTP 400 (`[Input Error] No text elements were detected in the input file.`) instead of being labeled. How such a document is routed is an open decision in [api-notes.md](api-notes.md#decisions-to-record).
+- An image with no text is rejected with HTTP 400 (`[Input Error] No text elements were detected in the input file.`) instead of being labeled. Such a document gets a `classification` review task with reason `no_text` (a blurred statement photo can fail the same way, so a person decides). The call is recorded as successful in `api_calls`, so it does not lower the API success rate.
 - A result of `others` creates a `classification` review task regardless of confidence, because the API's behavior for unrelated images is undocumented (it returns the closest class).
 - Persist `cls_label_model` and `cls_confidence`.
 - If `cls_confidence < τ_cls` → create a `classification` review task and set `CLASSIFICATION_REVIEW`.

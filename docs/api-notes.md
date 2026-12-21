@@ -181,7 +181,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 | `bank_name` in the account key | exclude (default) / include | **exclude**; the key is the HMAC of the normalized account number only; `bank_name` is still stored on `accounts` as a plain field (2026-12-21) | it is not always there: labeled in 28 of 32 statements, and eval run `second` returned it empty; a missing or misread bank name would split one account into two keys; revisit only if two banks' account numbers collide |
 | Required fields (force review if missing) | `owner_name`, `account_number`, `balance` (default) + others | **`owner_name`, `account_number`, `balance`** for now (2026-12-21) | add a field only if checking the whole dataset (all 32 statements, after dedupe) shows it is printed reliably |
 | Masked account number (new) | treat as missing → review / use it as printed | **treat as missing → review** (2026-12-21) | 2 of 29 statements print it masked (`•••••••1234`, `XXXXXXXX1284`); two masked numbers with the same last digits would share one account key ([survey](bank-statement-survey.md)) |
-| Classify 400 "No text elements" (new) | `FAILED` (`error_code = no_text`) / `others` → classification review / `DONE_UNSUPPORTED` | | probe 2026-12-21: a photo without text is rejected, not labeled; the API worked as intended, so counting it as a failed call would lower the API success rate |
+| Classify 400 "No text elements" (new) | `FAILED` (`error_code = no_text`) / `others` → classification review / `DONE_UNSUPPORTED` | **classification review**, with reason `no_text`; not counted as a failed call (2026-12-21) | probe 2026-12-21: a photo without text is rejected, not labeled; the API worked as intended, so counting it as a failed call would lower the API success rate |
 | Initial thresholds | `τ_cls`, `τ_ie`, `τ_ocr` (defaults 0.90 / 0.90 / 0.85) | **`τ_cls = 0.90`, `τ_ocr = 0.90`**; no `τ_ie` (2026-12-21) | starting values, to be tuned with the M8 threshold sweep; `τ_ie` has no numeric input (§2) |
 | IE confidence gate (new) | `confidence == "low"` → review / ignore IE confidence, rely on OCR + grounding | **`"low"` → review**; drop `τ_ie` / `TAU_IE` (2026-12-17) | IE returns `high`/`low` only and its threshold is undisclosed; OCR confidence and grounding stay as the tunable signals |
 | `others` class in Classify (new) | add `others` → route to classification review / four labels only, rely on `τ_cls` | **add `others`** → `classification` review (2026-12-17) | no-match behavior is undocumented; the official examples use `others` |
@@ -208,7 +208,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 - [x] All six sections answered with evidence (2026-12-21)
 - [x] Fixtures saved and reviewed for secrets and personal data — 9 files in `data/fixtures/upstage/` (2026-12-21): no API key or auth header; they hold the dataset's printed names and account numbers, so they stay local (`data/` is gitignored); commit only masked copies for tests
-- [ ] Decisions table filled (open: Classify 400 "No text elements", added 2026-12-21)
+- [x] Decisions table filled (2026-12-21)
 - [x] `config/pricing.yaml` and `.env.example` updated (2026-12-21)
 - [x] `design.md` updated; section 8 replaced by a link to this file; no **[VERIFY]** left
 - [ ] PR merged into `dev`
