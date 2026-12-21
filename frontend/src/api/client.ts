@@ -1,7 +1,58 @@
+import type { Batch, BatchDetail, UploadErrorResponse, UploadResponse } from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly body: unknown,
+  ) {
+    super(message);
+  }
+
+  /** The structured body of a rejected upload, if this is one. */
+  get uploadErrors(): UploadErrorResponse | null {
+    const b = this.body as Partial<UploadErrorResponse> | null;
+    return this.status === 422 && b && Array.isArray(b.errors) ? (b as UploadErrorResponse) : null;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, init);
   if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}`);
+    const body: unknown = await res.json().catch(() => null);
+    const detail = (body as { detail?: unknown; message?: unknown } | null) ?? {};
+    const message =
+      typeof detail.message === "string"
+        ? detail.message
+        : typeof detail.detail === "string"
+          ? detail.detail
+          : `${res.status} ${res.statusText}`;
+    throw new ApiError(res.status, message, body);
   }
   return (await res.json()) as T;
+}
+
+export function createBatch(name?: string): Promise<Batch> {
+  return api<Batch>("/batches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name || null }),
+  });
+}
+
+export function uploadDocuments(batchId: string, files: File[]): Promise<UploadResponse> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file, file.name);
+  return api<UploadResponse>(`/batches/${encodeURIComponent(batchId)}/documents`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function getBatch(batchId: string): Promise<BatchDetail> {
+  return api<BatchDetail>(`/batches/${encodeURIComponent(batchId)}`);
+}
+
+export function documentImageUrl(documentId: string): string {
+  return `/api/documents/${encodeURIComponent(documentId)}/image`;
 }
