@@ -39,7 +39,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
   1–1000 classes; duplicate names are ignored. Each `description` is a natural-language hint, so wording matters.
 - ✅ Response: the label is in `choices[0].message.content` (for example `"invoice"`). The confidence is in `choices[0].message.tool_calls[0].function.arguments` (tool name `additional_values`): `{"document_type": {"_value": "invoice", "confidence_score": 1.0}}`. The docs give a range of **0–1**. `usage` reports tokens only (`prompt_tokens`, `completion_tokens`, `total_tokens`); there is no page count.
 - No-match behavior is not documented: the model "returns the class with the highest score". The docs' examples add an `others` class, and so does this project (decision table).
-- ✅ Probe with unrelated images (`data/probe_images/others/`, Wikimedia Commons, sources in `SOURCES.txt`; 2026-12-21):
+- ✅ Probe with unrelated images (`data/probe_images/others/`, Wikimedia Commons, sources in `SOURCES.txt`; 2026-12-21). All nine probe images and their results: [m0-probe-report.md](m0-probe-report.md).
 
   | Image | Result | `confidence_score` | `prompt_tokens` |
   |---|---|---|---|
