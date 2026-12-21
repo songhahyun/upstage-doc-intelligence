@@ -105,7 +105,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - [x] Do responses report **billed pages** (field name)? (OCR only)
 - [x] Does any usage/billing **query API** exist (console docs, API reference)?
 - [x] In automatic Standard/Enhanced mode, is the **applied tier** reported? (Parse only)
-- [ ] Current per-page rates for the endpoint/plan actually used; update `config/pricing.yaml` (`version`, `as_of`) — Document AI rates match; Solar is still open
+- [x] Current per-page rates for the endpoint/plan actually used; update `config/pricing.yaml` (`version`, `as_of`) — Document AI and Solar rates confirmed (2026-12-21)
 
 **Finding:**
 - ✅ OCR: `numBilledPages`. ⚠️ Classify and IE: only token `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`), with **no page count**. Use the input page count (fallback), capped at 100 for sync calls.
@@ -121,13 +121,13 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - [x] Model name to use and whether it is still available (the model lineup changes) — `solar-mini-4-5` (see Decisions)
 - [x] Endpoint and request format (OpenAI-compatible chat or other)
 - [x] `usage` token counts in the response (field names)
-- [ ] Current token rates; update `config/pricing.yaml` and `SOLAR_MODEL` 🔬
+- [x] Current token rates; update `config/pricing.yaml` and `SOLAR_MODEL` — confirmed 2026-12-21
 
 **Finding:**
 - ✅ Aliases available now: `solar-pro-4` (→ `solar-pro-4-260806`), `solar-mini-4-5` (→ `solar-mini-4-5-261203`), `solar-pro-4-contributor`, `syn-pro`. `solar-mini-4` and `solar-mini-4-5-preview` have been routed to `solar-mini-4-5` since 2026-12-03 and **end on 2026-12-30 (KST)**. Do not use them. Prefer aliases to snapshot names.
 - ✅ OpenAI compatible: `base_url=https://api.upstage.ai/v1`, `client.chat.completions.create(model=…)`. Solar Pro 4 has reasoning off by default (`reasoning_effort` turns it on). (The rate-limit page still shows the old `/v1/solar/chat/completions` path; ignore it.)
 - ✅ `usage.prompt_tokens`, `usage.completion_tokens` (includes reasoning tokens), `usage.total_tokens`, `usage.prompt_tokens_details.cached_tokens`, `usage.completion_tokens_details.reasoning_tokens`. Response `model` gives the exact snapshot.
-- 🔬 Rates (per 1M tokens, excluding VAT): the page shows Pro 4 at 0.30 in / 1.20 out and Mini 4.5 at 0.10 / 0.40. But the page's dated schedule lists Pro 4 at **0.15 / 0.60 from 2026-11-23**, and Mini 4.5 has a 70% promo (0.03 / 0.12) until 2027-01-06 (UTC). The page contradicts itself; check the console billing page before filling `pricing.yaml`.
+- ✅ Rates (per 1M tokens, excluding VAT): Mini 4.5 at **0.10 in / 0.40 out** (list price; a 70% promo, 0.03 / 0.12, runs until 2027-01-06 UTC). Pro 4 shows 0.30 / 1.20, and a dated schedule lists 0.15 / 0.60 from 2026-11-23; this project does not use Pro 4. Confirmed 2026-12-21: `pricing.yaml` keeps the Mini 4.5 list price.
 - Limits: 100 RPM and 250,000 TPM for both aliases.
 
 **Evidence:** [Chat](https://console.upstage.ai/docs/capabilities/generate/chat), [Models](https://console.upstage.ai/docs/models), [Pricing](https://www.upstage.ai/pricing).
@@ -137,9 +137,9 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 - [x] Where and how to download it; license terms for committing samples ⚠️
 - [x] Count per category; are ground-truth labels available? (fields yes, tables no)
-- [ ] Bank statements: which fields are printed (owner, account number, balance, deposit amount, bank name, transaction table)? (labels counted; images: 2 of 32 checked)
-- [ ] Are transaction tables present, and in which order (oldest first or newest first)? (2 of 32 checked: present, oldest first)
-- [ ] Image quality range (resolution, skew, handwriting) that the thresholds must handle 🔬
+- [x] Bank statements: which fields are printed (owner, account number, balance, deposit amount, bank name, transaction table)? — all 32 checked (2026-12-21), [bank-statement-survey.md](bank-statement-survey.md)
+- [x] Are transaction tables present, and in which order (oldest first or newest first)? — 28 of 29 unique have a table: 22 oldest first, 5 newest first, 1 unsorted
+- [x] Image quality range (resolution, skew, handwriting) that the thresholds must handle — 453 to 2066 px wide; 13 clean renders, 7 screenshots, 3 textured, 2 phone photos, 3 templates, 1 annotated
 
 **Finding:**
 - Hugging Face `nanonets/nn-auto-bench-ds`, `load_dataset("nanonets/nn-auto-bench-ds")`, one `train` split, about 713 MB, 1K–10K rows (the card summary says about 1,000 documents). Languages: English, German, Arabic. The web viewer is broken (`ArrowNotImplementedError`), so inspect files locally.
@@ -149,6 +149,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - ✅ `accepted.tables` is empty in **all 1,000 rows**: there are no transaction labels, so transactions must be labeled by hand (`evals/LABELING.md`).
 - Statement field labels (count out of 32): `bank_name` 28, `account_number` 26, `statement_period` 24, `account_name` 22, `closing_balance` 17, … There is no deposit-total label. Labels contain OCR slips (`lakovos` for `Iakovos`); treat them as drafts.
 - Some images appear only as a context example (`ctx_1_image_path`) of another row, for example sample `00898408`.
+- ✅ All 32 statements checked by eye (2026-12-21); details per image in [bank-statement-survey.md](bank-statement-survey.md). 32 rows are **31 unique files** (`a7f749a2` = `bdb93cbc`) and **29 unique documents** (one RBS statement rendered three times). Of 29: owner printed 18, account number 19 (+2 masked), closing balance 17, deposit total 14, bank name 25, all three required fields 13. Order: 22 oldest first, 5 newest first, 1 unsorted, 1 blank template. Placeholders (3), redactions (2), a direction shown only by color (1) and later pages (2) are present.
 - Two sample statements (`00898408`, `2a28148b`): transaction tables are present, **oldest first**, with summary rows (B/F, Start, End balance). Amounts mix separators (`3.240.000.000.00`, `502.941.139`), and dates are sometimes printed **without a year** (`1 Sept.`). The HSBC sample is internally inconsistent, as printed: the 19 Nov balance breaks the running balance (1 of 8 steps), and its summary box disagrees with the table (start balance, paid-in total) and has no end balance. Low resolution makes `60.000.00` look like `60.000.000`. Resolved: `Transaction.date` is now `PartialDate` (`domain/partial_date.py`), which holds `YYYY-MM-DD` or a yearless `--MM-DD` and keeps existing fingerprints for full dates. Resolving a missing year from the statement period is left for later.
 - The Upstage cookbook does not reference this dataset.
 
@@ -189,9 +190,9 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 ## Exit checklist
 
-- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image, OCR reading order, Solar rates, dataset fields/order/quality)
+- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image, OCR reading order)
 - [x] Fixtures saved and reviewed for secrets and personal data — 9 files in `data/fixtures/upstage/` (2026-12-21): no API key or auth header; they hold the dataset's printed names and account numbers, so they stay local (`data/` is gitignored); commit only masked copies for tests
 - [x] Decisions table filled (2026-12-21)
-- [ ] `config/pricing.yaml` and `.env.example` updated (`.env.example` done; `pricing.yaml` waits for Solar rates)
+- [x] `config/pricing.yaml` and `.env.example` updated (2026-12-21)
 - [x] `design.md` updated; section 8 replaced by a link to this file; no **[VERIFY]** left
 - [ ] PR merged into `dev`
