@@ -118,7 +118,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 ## 5. Solar
 
-- [ ] Model name to use and whether it is still available (the model lineup changes) — choose one (see Decisions)
+- [x] Model name to use and whether it is still available (the model lineup changes) — `solar-mini-4-5` (see Decisions)
 - [x] Endpoint and request format (OpenAI-compatible chat or other)
 - [x] `usage` token counts in the response (field names)
 - [ ] Current token rates; update `config/pricing.yaml` and `SOLAR_MODEL` 🔬
@@ -189,9 +189,9 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 ## Exit checklist
 
-- [ ] All six sections answered with evidence (docs done; fixtures pending)
-- [ ] Fixtures saved and reviewed for secrets and personal data
-- [ ] Decisions table filled
-- [ ] `config/pricing.yaml` and `.env.example` updated
-- [ ] `design.md` updated; section 8 replaced by a link to this file; no **[VERIFY]** left
+- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image, OCR reading order, Solar rates, dataset fields/order/quality)
+- [x] Fixtures saved and reviewed for secrets and personal data — 9 files in `data/fixtures/upstage/` (2026-12-21): no API key or auth header; they hold the dataset's printed names and account numbers, so they stay local (`data/` is gitignored); commit only masked copies for tests
+- [x] Decisions table filled (2026-12-21)
+- [ ] `config/pricing.yaml` and `.env.example` updated (`.env.example` done; `pricing.yaml` waits for Solar rates)
+- [x] `design.md` updated; section 8 replaced by a link to this file; no **[VERIFY]** left
 - [ ] PR merged into `dev`
