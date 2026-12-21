@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v0.1 |
-| Last updated | 2026-12-20 |
+| Last updated | 2026-12-21 |
 | Audience | Implementers (this repo), reviewers |
 
 This document splits the system into features (F1–F9). Each feature lists its goal, behavior, interfaces, data, UI, acceptance criteria, and dependencies, so it can be implemented and reviewed independently. Section 6 maps features to milestones.
@@ -426,6 +426,25 @@ Errors are recorded with `error_code` and `failed_stage` on the document; the ba
 - **Evals (`evals/`, real API):** classification accuracy per category; extraction accuracy per field vs. ground truth if available; a sweep of τ values plotting *review rate vs. false-pass rate*; cost per correct document.
 - **Privacy test:** after an end-to-end run, scan DB and logs for raw names/account numbers.
 
+### 5.5 Deployment
+
+Target: a public demo on a PaaS such as Render (milestone M9). Such platforms give each service an **ephemeral filesystem**: local files are lost on every redeploy and restart, and on free plans also when an idle service spins down. The local defaults (`data/docflow.db`, `data/blobs/`) therefore cannot be used as they are.
+
+| Concern | Plan |
+|---|---|
+| Database | Managed Postgres through `DATABASE_URL` (the schema is Postgres-compatible; add a Postgres driver). Losing the database would lose the duplicate history, stored transactions and cost records. |
+| Schema changes | `create_all` creates missing tables but never alters existing ones, so a persistent database needs migrations (Alembic) before the first deploy. |
+| Images and raw extraction output | An S3-compatible implementation of `BlobStore` (for example S3 or Cloudflare R2), selected by configuration; TTL expiry by a bucket lifecycle rule or the periodic cleanup (F7). |
+| Frontend | Static build (`vite build`). The client calls relative `/api` paths, so the API must be same-origin: a rewrite rule on the static site or serving the build from FastAPI. |
+| Secrets | `UPSTAGE_API_KEY`, `HMAC_SECRET` as platform environment variables, never in the image. `HMAC_SECRET` must stay the same across deploys: a new secret gives the same account a new key (F6). |
+| Health check | `GET /api/health`. |
+
+**Open decisions for M9.**
+
+- **Access to a public demo.** There is no authentication (§1.3), so anyone with the URL could upload files and spend Upstage credit. Options: a shared access token or HTTP basic auth in front of the API, a daily upload cap, or both.
+- **Blob storage.** Object storage, or keep the ephemeral filesystem for a demo and mark documents whose image is lost as `FAILED` (`error_code = blob_missing`).
+- **Hosting.** Free-plan limits (spin-down, managed-database expiry) change over time; check them when M9 starts.
+
 ---
 
 ## 6. Milestones
@@ -441,6 +460,7 @@ Errors are recorded with `error_code` and `failed_stage` on the document; the ba
 | M6 | Usage and cost | F8 | `api_calls` complete; cost totals verified against hand calculation |
 | M7 | Report and dashboard | F9 | Metrics, charts, Solar narrative with graceful fallback |
 | M8 | Evals and polish | — | Threshold sweep results in README, demo GIF, limitations section |
+| M9 | Deployment | — (§5.5) | Public demo URL; data survives a redeploy and a restart; migrations in place; secrets set on the platform; access to the demo restricted; deploy steps in README |
 
 ---
 
