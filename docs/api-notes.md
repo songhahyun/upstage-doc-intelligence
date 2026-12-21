@@ -24,7 +24,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 - [x] Endpoint and request format (file upload vs. URL, content type)
 - [x] How the four labels (`invoice`, `receipt`, `passport`, `bank_statement`) are declared
 - [x] Response: label field, **confidence field** (name, range 0–1 or other)
-- [ ] Behavior for an unrelated image (what comes back instead of a label) 🔬
+- [x] Behavior for an unrelated image (what comes back instead of a label) — `others` for documents, **HTTP 400** for an image with no text (probed 2026-12-21)
 
 **Finding:**
 - ✅ OpenAI Chat Completions compatible. Base URL `https://api.upstage.ai/v1/document-classification`, model `document-classify` (alias of `document-classify-261113`; `document-classify-nightly` also exists). With the OpenAI SDK: `client.chat.completions.create(...)` → `POST {base}/chat/completions`.
@@ -38,11 +38,25 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
   ```
   1–1000 classes; duplicate names are ignored. Each `description` is a natural-language hint, so wording matters.
 - ✅ Response: the label is in `choices[0].message.content` (for example `"invoice"`). The confidence is in `choices[0].message.tool_calls[0].function.arguments` (tool name `additional_values`): `{"document_type": {"_value": "invoice", "confidence_score": 1.0}}`. The docs give a range of **0–1**. `usage` reports tokens only (`prompt_tokens`, `completion_tokens`, `total_tokens`); there is no page count.
-- 🔬 No-match behavior is **not documented**: the model "returns the class with the highest score". The docs' examples add an `others` class. ⚠️ `design.md` lists four labels only; see the decision table.
+- No-match behavior is not documented: the model "returns the class with the highest score". The docs' examples add an `others` class, and so does this project (decision table).
+- ✅ Probe with unrelated images (`data/probe_images/others/`, Wikimedia Commons, sources in `SOURCES.txt`; 2026-12-21):
+
+  | Image | Result | `confidence_score` | `prompt_tokens` |
+  |---|---|---|---|
+  | cat photo | **HTTP 400** `invalid_request_error`: `[Input Error] No text elements were detected in the input file.` | — | — |
+  | handwritten menu on a chalkboard | `others` | 0.95 (`high`) | 814 |
+  | business card | `others` | 0.95 (`high`) | 616 |
+  | Greek electricity bill | `invoice` | 0.94 (`high`) | 3,070 |
+
+  - Classify reads the text first: an image **without text is rejected with 400, not labeled**. The client must handle this error as an outcome, not as a failed call to retry (4xx is not retried anyway).
+  - Documents outside the four types go to `others` with high confidence (0.95), above `τ_cls = 0.90`, so routing `others` to review **must not depend on `τ_cls`** (design F2 already reviews `others` regardless of confidence).
+  - A utility bill becomes `invoice` (0.94). For this pipeline that ends in `DONE_UNSUPPORTED`, which is harmless; only a false `bank_statement` would cost OCR and IE calls, and none appeared.
+  - `prompt_tokens` grows with the amount of text (616 to 3,070); billing is per page, so cost does not change.
+  - In every Classify fixture `tool_calls[0].function.arguments` is a **JSON object**, while Information Extract returns it as a **JSON string**. Parse both.
 - Limits: synchronous only; JPEG, PNG, BMP, PDF, TIFF, HEIC, DOCX, PPTX, XLSX, HWP, HWPX; 50 MB; pages after the first 100 are dropped silently; 200 M pixels per page; 100 RPM.
 
 **Evidence:** [Document classification](https://console.upstage.ai/docs/capabilities/classify/document-classification), [Model: document-classify](https://console.upstage.ai/docs/models/document-classify). Fixtures: `data/fixtures/upstage/classify_*.json` (5 samples, 2026-12-18): all five labels correct, `confidence_score` 0.98–0.99, plus an undocumented `"confidence": "high"`; the `…/chat/completions` path works.
-**Design impact:** F2 threshold routing (`τ_cls`), `classification_policy.py`. A numeric 0–1 confidence exists, so `τ_cls` routing works as designed. The client must parse `tool_calls[0].function.arguments` (it is a JSON string in raw HTTP; check this in the fixture).
+**Design impact:** F2 threshold routing (`τ_cls`), `classification_policy.py`. A numeric 0–1 confidence exists, so `τ_cls` routing works as designed. The client must read `tool_calls[0].function.arguments`, which is an object for Classify (a string for IE; accept both). An image without text returns HTTP 400; see the decision table.
 
 ## 2. Information Extract
 
@@ -167,6 +181,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 | `bank_name` in the account key | exclude (default) / include | **exclude**; the key is the HMAC of the normalized account number only; `bank_name` is still stored on `accounts` as a plain field (2026-12-21) | it is not always there: labeled in 28 of 32 statements, and eval run `second` returned it empty; a missing or misread bank name would split one account into two keys; revisit only if two banks' account numbers collide |
 | Required fields (force review if missing) | `owner_name`, `account_number`, `balance` (default) + others | **`owner_name`, `account_number`, `balance`** for now (2026-12-21) | add a field only if checking the whole dataset (all 32 statements, after dedupe) shows it is printed reliably |
 | Masked account number (new) | treat as missing → review / use it as printed | **treat as missing → review** (2026-12-21) | 2 of 29 statements print it masked (`•••••••1234`, `XXXXXXXX1284`); two masked numbers with the same last digits would share one account key ([survey](bank-statement-survey.md)) |
+| Classify 400 "No text elements" (new) | `FAILED` (`error_code = no_text`) / `others` → classification review / `DONE_UNSUPPORTED` | | probe 2026-12-21: a photo without text is rejected, not labeled; the API worked as intended, so counting it as a failed call would lower the API success rate |
 | Initial thresholds | `τ_cls`, `τ_ie`, `τ_ocr` (defaults 0.90 / 0.90 / 0.85) | **`τ_cls = 0.90`, `τ_ocr = 0.90`**; no `τ_ie` (2026-12-21) | starting values, to be tuned with the M8 threshold sweep; `τ_ie` has no numeric input (§2) |
 | IE confidence gate (new) | `confidence == "low"` → review / ignore IE confidence, rely on OCR + grounding | **`"low"` → review**; drop `τ_ie` / `TAU_IE` (2026-12-17) | IE returns `high`/`low` only and its threshold is undisclosed; OCR confidence and grounding stay as the tunable signals |
 | `others` class in Classify (new) | add `others` → route to classification review / four labels only, rely on `τ_cls` | **add `others`** → `classification` review (2026-12-17) | no-match behavior is undocumented; the official examples use `others` |
@@ -191,9 +206,9 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 ## Exit checklist
 
-- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image)
+- [x] All six sections answered with evidence (2026-12-21)
 - [x] Fixtures saved and reviewed for secrets and personal data — 9 files in `data/fixtures/upstage/` (2026-12-21): no API key or auth header; they hold the dataset's printed names and account numbers, so they stay local (`data/` is gitignored); commit only masked copies for tests
-- [x] Decisions table filled (2026-12-21)
+- [ ] Decisions table filled (open: Classify 400 "No text elements", added 2026-12-21)
 - [x] `config/pricing.yaml` and `.env.example` updated (2026-12-21)
 - [x] `design.md` updated; section 8 replaced by a link to this file; no **[VERIFY]** left
 - [ ] PR merged into `dev`
