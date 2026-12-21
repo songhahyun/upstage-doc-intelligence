@@ -87,13 +87,13 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 - [x] Word-level text, confidence, bounding box format
 - [x] **Coordinate system compared with Information Extract locations** (same origin, same units, same page size?) ⚠️
-- [ ] Reading order and how words are grouped (lines/blocks) 🔬
+- [x] Reading order and how words are grouped (lines/blocks) — row by row, top to bottom and left to right; no lines or blocks (checked on fixtures 2026-12-21)
 
 **Finding:**
 - ✅ `POST https://api.upstage.ai/v1/document-digitization`, `Authorization: Bearer <key>`, **multipart/form-data**: `model=ocr` (alias of `ocr-260930`), `document=<file>`, optional `schema` (`clova` | `google`). 3 RPS.
 - ✅ Response: `apiVersion`, `confidence`, `metadata.pages[] {page, width, height}`, `mimeType`, `modelVersion`, **`numBilledPages`**, `pages[] {id, text, confidence, width, height, words[]}`, `stored`, `text`. Each word has `{id, text, confidence, boundingBox.vertices[4 × {x, y}]}`.
 - ⚠️ Coordinates: the docs do not state units, but the example (x up to 749 on a page `width` of 786) indicates **pixels**. IE uses **0–1 relative** coordinates, so the two systems differ. Normalize OCR with `x / pages[i].width` and `y / pages[i].height` (the fallback in this document). 🔬 Confirm with a fixture that both APIs see the same page size, especially for EXIF-rotated JPEGs.
-- 🔬 There are no line or block arrays, only `words[]` with sequential ids. The docs do not define reading order.
+- ✅ There are no line or block arrays, only `words[]` with sequential ids. The docs do not define reading order, but in both fixtures (247 and 204 words) every step goes right on the same line or down to a later line: reading order, row by row. Grounding does not depend on it anyway: it picks the words inside each IE box and sorts them by x (`docflow.domain.grounding.words_in`).
 - Formats: JPEG, PNG, BMP, TIFF, HEIC, PDF, DOCX, PPTX, XLSX, HWP, HWPX (the requirements page also lists WEBP, DOC, XLS and others, and the two pages disagree). 100 MB; sync 100 pages (413 beyond that).
 - Related: Document Parse (same URL, `model=document-parse`) returns 0–1 `coordinates` per element and optional words (`words=true`). Use it only if OCR grouping turns out to be insufficient.
 
@@ -166,6 +166,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 | Messy documents in evals (new) | drop them / keep and tag | **keep and tag** (`quality_flags`, `expected_review`; 2026-12-18) | catching inconsistent documents is the gate's job; report `clean` and per-flag slices beside `all`; exclude only when the true values cannot be read, and report the count |
 | `bank_name` in the account key | exclude (default) / include | **exclude**; the key is the HMAC of the normalized account number only; `bank_name` is still stored on `accounts` as a plain field (2026-12-21) | it is not always there: labeled in 28 of 32 statements, and eval run `second` returned it empty; a missing or misread bank name would split one account into two keys; revisit only if two banks' account numbers collide |
 | Required fields (force review if missing) | `owner_name`, `account_number`, `balance` (default) + others | **`owner_name`, `account_number`, `balance`** for now (2026-12-21) | add a field only if checking the whole dataset (all 32 statements, after dedupe) shows it is printed reliably |
+| Masked account number (new) | treat as missing → review / use it as printed | **treat as missing → review** (2026-12-21) | 2 of 29 statements print it masked (`•••••••1234`, `XXXXXXXX1284`); two masked numbers with the same last digits would share one account key ([survey](bank-statement-survey.md)) |
 | Initial thresholds | `τ_cls`, `τ_ie`, `τ_ocr` (defaults 0.90 / 0.90 / 0.85) | **`τ_cls = 0.90`, `τ_ocr = 0.90`**; no `τ_ie` (2026-12-21) | starting values, to be tuned with the M8 threshold sweep; `τ_ie` has no numeric input (§2) |
 | IE confidence gate (new) | `confidence == "low"` → review / ignore IE confidence, rely on OCR + grounding | **`"low"` → review**; drop `τ_ie` / `TAU_IE` (2026-12-17) | IE returns `high`/`low` only and its threshold is undisclosed; OCR confidence and grounding stay as the tunable signals |
 | `others` class in Classify (new) | add `others` → route to classification review / four labels only, rely on `τ_cls` | **add `others`** → `classification` review (2026-12-17) | no-match behavior is undocumented; the official examples use `others` |
@@ -190,7 +191,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 ## Exit checklist
 
-- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image, OCR reading order)
+- [ ] All six sections answered with evidence (docs and fixtures done; open: Classify unrelated image)
 - [x] Fixtures saved and reviewed for secrets and personal data — 9 files in `data/fixtures/upstage/` (2026-12-21): no API key or auth header; they hold the dataset's printed names and account numbers, so they stay local (`data/` is gitignored); commit only masked copies for tests
 - [x] Decisions table filled (2026-12-21)
 - [x] `config/pricing.yaml` and `.env.example` updated (2026-12-21)
