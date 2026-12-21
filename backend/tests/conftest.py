@@ -24,6 +24,7 @@ def jpeg(tag: str) -> bytes:
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
+        _env_file=None,  # never read the developer's .env (API key, secrets, tuned thresholds)
         database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
         blob_dir=str(tmp_path / "blobs"),
         upstage_api_key="test-key-never-used",
