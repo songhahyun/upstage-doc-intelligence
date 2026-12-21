@@ -228,7 +228,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 | `account_number` | string (the statement owner's own account) | yes | yes |
 | `balance` | decimal (printed statement balance) | no | yes |
 | `deposit_amount` | decimal: the **printed total of deposits for the period** (for example `Payments In`); review if it differs from the sum of `credit` | no | no |
-| `bank_name` | string | no | no (used only if enabled for the account key) |
+| `bank_name` | string | no | no (stored on `accounts`; not part of the account key) |
 | `transactions[]` | `row_type` (`opening` / `transaction` / `closing`), `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
 
 Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. The schema keeps document-level fields flat: IE allows no object at the first level.
@@ -302,7 +302,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 **Goal.** Persist only masked PII, but still be able to group transactions by account.
 
 - **Masking** (`privacy/masking.py`): names keep the first character (and last for 3+ character Hangul names), e.g. `홍길동 → 홍*동`, `John Smith → J*** S****`; account numbers keep the last 4 alphanumeric characters and preserve separators, e.g. `123-456-789012 → ***-***-**9012`.
-- **Account key** (`privacy/account_key.py`): `HMAC-SHA256(secret, normalize(account_number))`, hex-encoded. Normalization strips whitespace, `-`, `.` and uppercases. Bank name is excluded by default (extraction may miss it, which would split one account into two keys); enable only if the dataset shows cross-bank collisions.
+- **Account key** (`privacy/account_key.py`): `HMAC-SHA256(secret, normalize(account_number))`, hex-encoded. Normalization strips whitespace, `-`, `.` and uppercases. Bank name is excluded (decided in M0): extraction may miss it, which would split one account into two keys. Revisit only if account numbers from two banks collide.
 - This is a **keyed one-way hash**, not encryption: it is a pseudonymous join key and the raw number cannot be recovered from the database.
 - `hmac_key_version` is stored per account to allow rotation (re-keying requires the raw number, so rotation applies to new data only; documented limitation).
 - No PII in logs; the Solar prompt contains aggregate numbers only.
