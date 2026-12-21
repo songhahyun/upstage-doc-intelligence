@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     # Confidence thresholds (initial values; tune with evals).
     # No tau_ie: Information Extract confidence is "high"/"low" only (docs/api-notes.md §2).
     tau_cls: float = 0.90
-    tau_ocr: float = 0.85
+    tau_ocr: float = 0.90
 
     # PII handling
     hmac_secret: str = ""

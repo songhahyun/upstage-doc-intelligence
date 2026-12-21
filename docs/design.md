@@ -258,12 +258,12 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 2. matched OCR word confidence `< τ_ocr`
 3. **grounding mismatch** — the extracted value does not match the OCR text inside its bounding box (after normalization)
 4. format validation failure (account number format, amount parseable and non-negative, valid date, non-empty name)
-5. required field missing
+5. required field missing (`owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked)
 6. **running-balance mismatch** — for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
 
 A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
 
-**Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.85`.
+**Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.90`.
 
 **Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format checks, `reconcile_running_balance`), `pipeline/steps/gate.py`.
 
