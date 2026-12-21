@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     blob_dir: str = "./data/blobs"
     blob_ttl_hours: int = 24
 
+    # Upload limits (F1)
+    max_upload_bytes: int = 10 * 1024 * 1024
+    max_files_per_batch: int = 50
+
     # Runtime
     max_concurrency: int = 4
     pricing_path: str = "../config/pricing.yaml"

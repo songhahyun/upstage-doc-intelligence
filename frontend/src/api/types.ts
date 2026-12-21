@@ -28,3 +28,36 @@ export interface UploadResponse {
   batch_id: string;
   documents: UploadedDocument[];
 }
+
+export interface FileError {
+  filename: string;
+  code: string;
+  message: string;
+}
+
+// Body of a rejected upload (HTTP 422); nothing from the request was stored.
+export interface UploadErrorResponse {
+  message: string;
+  errors: FileError[];
+}
+
+export interface Batch {
+  id: string;
+  name: string | null;
+  created_at: string;
+}
+
+export interface DocumentDetail {
+  id: string;
+  batch_id: string;
+  filename: string;
+  status: string;
+  created_at: string;
+  has_image: boolean;
+  duplicate: DuplicateInfo | null;
+}
+
+export interface BatchDetail extends Batch {
+  status_counts: Record<string, number>;
+  documents: DocumentDetail[];
+}
