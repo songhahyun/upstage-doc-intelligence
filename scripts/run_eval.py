@@ -1,7 +1,7 @@
 """Run Classify (and Information Extract + OCR for bank statements) and save predictions.
 
 Usage (from the repo root, with the backend venv; this calls the paid API):
-    python scripts/run_eval.py [--images data/sample_image] [--run-id <name>]
+    python scripts/run_eval.py [--images data/probe_images/dataset] [--run-id <name>]
 
 Writes to data/eval_runs/<run_id>/ (gitignored: responses hold personal data):
     raw/classify_<stem>.json, raw/extract_<stem>.json,
@@ -221,7 +221,7 @@ def to_prediction(image: Path, classify_body: dict, extract_body: dict | None,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--images", type=Path, default=Path("data/sample_image"))
+    parser.add_argument("--images", type=Path, default=Path("data/probe_images/dataset"))
     parser.add_argument("--run-id", default=datetime.now().strftime("%Y%m%d-%H%M%S"))
     parser.add_argument(
         "--from-raw", action="store_true",

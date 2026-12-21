@@ -2,7 +2,7 @@
 
 Usage (from the repo root, with the backend venv):
     python scripts/draft_ground_truth.py --metadata <metadata.jsonl> \
-        [--images data/sample_image] [--out data/ground_truth] [--force]
+        [--images data/probe_images/dataset] [--out data/ground_truth] [--force]
 
 Download metadata.jsonl from
 https://huggingface.co/datasets/nanonets/nn-auto-bench-ds/resolve/main/metadata.jsonl
@@ -110,7 +110,7 @@ def draft(image: Path, entry: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--metadata", type=Path, required=True)
-    parser.add_argument("--images", type=Path, default=Path("data/sample_image"))
+    parser.add_argument("--images", type=Path, default=Path("data/probe_images/dataset"))
     parser.add_argument("--out", type=Path, default=Path("data/ground_truth"))
     parser.add_argument("--force", action="store_true", help="overwrite existing files")
     args = parser.parse_args()
