@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, createBatch, documentImageUrl, getBatch, uploadDocuments } from "../api/client";
 import type { DocumentDetail, UploadedDocument, UploadErrorResponse } from "../api/types";
 import DuplicateAlert from "../components/DuplicateAlert";
+import StatusBadge, { statusStyle } from "../components/StatusBadge";
 
 const DISMISSED_KEY = "docflow.dismissedDuplicateAlerts";
 
@@ -85,8 +86,11 @@ export default function BatchUploadPage() {
   const viewOriginal = (matchedBatchId: string) => navigate(`/?batch=${matchedBatchId}`);
 
   return (
-    <section>
-      <h1>Upload documents</h1>
+    <section className="page">
+      <div className="page-header">
+        <h1 className="page-title">Upload documents</h1>
+        <p className="page-lead">Add up to 50 images to a batch. Files you already uploaded are detected and skipped.</p>
+      </div>
 
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
@@ -102,71 +106,143 @@ export default function BatchUploadPage() {
 
       <form className="upload-form" onSubmit={onSubmit}>
         {batchId ? (
-          <p>
-            Adding to batch <code>{batch.data?.name ?? batchId}</code>{" "}
-            <button type="button" onClick={startNewBatch}>
+          <div className="batch-banner">
+            <span>
+              Adding to batch <strong>{batch.data?.name ?? batchId}</strong>
+            </span>
+            <button type="button" className="btn btn--soft btn--sm" onClick={startNewBatch}>
               Start a new batch
             </button>
-          </p>
+          </div>
         ) : (
-          <label>
-            Batch name (optional){" "}
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+          <label className="field">
+            <span className="field__label">Batch name (optional)</span>
+            <input
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={200}
+              placeholder="e.g. December statements"
+            />
           </label>
         )}
-        <label>
-          Images (PNG or JPEG, up to 10 MB each, 50 per batch){" "}
+
+        <label className="dropzone">
+          <span className="dropzone__icon">
+            <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 16V4" />
+              <path d="M7 9l5-5 5 5" />
+              <path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" />
+            </svg>
+          </span>
+          <span className="dropzone__title">Browse files to upload</span>
+          <span className="dropzone__hint">PNG or JPEG · up to 10 MB each · 50 per batch</span>
           <input
             key={inputKey}
+            className="visually-hidden"
             type="file"
             multiple
+            aria-label="Choose files"
             accept=".png,.jpg,.jpeg,image/png,image/jpeg"
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
           />
         </label>
-        <button type="submit" disabled={files.length === 0 || upload.isPending}>
-          {upload.isPending ? "Uploading…" : `Upload ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
-        </button>
+
+        {files.length > 0 && (
+          <section className="card" aria-label="Selected files">
+            <div className="card__header">
+              <h2 className="section-title">
+                {files.length} file{files.length === 1 ? "" : "s"} ready
+              </h2>
+            </div>
+            <ul className="file-list">
+              {files.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="file-row">
+                  <span className="file-row__ext" aria-hidden="true">
+                    {fileExt(f.name)}
+                  </span>
+                  <span className="file-row__body">
+                    <span className="file-row__name">{f.name}</span>
+                    <span className="meta">{formatBytes(f.size)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div className="action-bar">
+          <div className="action-bar__summary">
+            <span className="action-bar__total">
+              {files.length} file{files.length === 1 ? "" : "s"} · {formatBytes(files.reduce((n, f) => n + f.size, 0))}
+            </span>
+            <span className="meta">{batchId ? "Files are added to the current batch" : "A new batch is created on upload"}</span>
+          </div>
+          <button type="submit" className="btn btn--primary btn--lg" disabled={files.length === 0 || upload.isPending}>
+            {upload.isPending ? "Uploading…" : `Upload ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
+          </button>
+        </div>
       </form>
 
       {rejection && <UploadRejection rejection={rejection} />}
 
-      {batchId && batch.isError && <p role="alert">Could not load batch: {String(batch.error)}</p>}
+      {batchId && batch.isError && (
+        <div role="alert" className="alert alert--error">
+          Could not load batch: {String(batch.error)}
+        </div>
+      )}
       {batch.data && (
-        <>
-          <h2>Documents ({batch.data.documents.length})</h2>
-          <p className="status-counts">
-            {Object.entries(batch.data.status_counts).map(([status, n]) => (
-              <span key={status} className={`status status--${status}`}>
-                {status} {n}
-              </span>
-            ))}
-          </p>
-          <table className="documents">
-            <thead>
-              <tr>
-                <th>File</th>
-                <th>Status</th>
-                <th>Uploaded</th>
-                <th>Image</th>
-              </tr>
-            </thead>
-            <tbody>
-              {batch.data.documents.map((d) => (
-                <DocumentRow
-                  key={d.id}
-                  doc={d}
-                  showAlert={d.duplicate !== null && !dismissed.has(d.id)}
-                  onDismiss={() => dismiss(d.id)}
-                  onViewOriginal={viewOriginal}
-                />
+        <section className="card" aria-labelledby="documents-title">
+          <div className="card__header">
+            <h2 id="documents-title" className="section-title">
+              Documents · {batch.data.documents.length}
+            </h2>
+            <p className="chips">
+              {Object.entries(batch.data.status_counts).map(([status, n]) => (
+                <span key={status} className={`chip tone--${statusStyle(status).tone}`}>
+                  {statusStyle(status).label} <span className="chip__count">{n}</span>
+                </span>
               ))}
-            </tbody>
-          </table>
-        </>
+            </p>
+          </div>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: "46%" }}>File</th>
+                  <th scope="col" style={{ width: "18%" }}>Status</th>
+                  <th scope="col" style={{ width: "24%" }}>Uploaded</th>
+                  <th scope="col" style={{ width: "12%" }}>Image</th>
+                </tr>
+              </thead>
+              <tbody>
+                {batch.data.documents.map((d) => (
+                  <DocumentRow
+                    key={d.id}
+                    doc={d}
+                    showAlert={d.duplicate !== null && !dismissed.has(d.id)}
+                    onDismiss={() => dismiss(d.id)}
+                    onViewOriginal={viewOriginal}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </section>
   );
+}
+
+function fileExt(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1, dot + 5).toUpperCase() : "FILE";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function UploadRejection({ rejection }: { rejection: UploadErrorResponse | string }) {
@@ -206,23 +282,23 @@ function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal }: RowProps) {
   return (
     <>
       <tr>
-        <td>{doc.filename}</td>
+        <th scope="row">{doc.filename}</th>
         <td>
-          <span className={`status status--${doc.status}`}>{doc.status}</span>
+          <StatusBadge status={doc.status} />
         </td>
-        <td>{new Date(doc.created_at).toLocaleString()}</td>
+        <td className="cell-muted">{new Date(doc.created_at).toLocaleString()}</td>
         <td>
           {doc.has_image ? (
             <a href={documentImageUrl(doc.id)} target="_blank" rel="noreferrer">
               Open
             </a>
           ) : (
-            "—"
+            <span className="cell-muted">—</span>
           )}
         </td>
       </tr>
       {showAlert && doc.duplicate && (
-        <tr className="documents__alert">
+        <tr className="data-table__alert">
           <td colSpan={4}>
             <DuplicateAlert
               filename={doc.filename}
