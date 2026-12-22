@@ -108,6 +108,8 @@ Transitions are enforced in `pipeline/states.py`.
 
 ## 3. Data model
 
+Column types, keys and relationships of the implemented tables are in [database.md](database.md).
+
 PII rule: **raw owner name and raw account number never reach the database or logs.** Raw extraction output lives in the temporary blob store (same TTL as the image) and is deleted when the document reaches a terminal state.
 
 | Table | Key columns | Notes |
@@ -115,7 +117,7 @@ PII rule: **raw owner name and raw account number never reach the database or lo
 | `batches` | `id`, `created_at`, `name` | one upload session |
 | `documents` | `id`, `batch_id`, `filename`, `file_sha256` (indexed), `status`, `failed_stage`, `cls_label_model`, `cls_confidence`, `cls_label_final`, `cls_label_source` (`model`/`human`), `account_id` (nullable), `duplicate_kind` (nullable: `file`/`content_full`/`content_partial`), `duplicate_of_document_id` (nullable), `rows_inserted`, `rows_skipped_duplicate`, `blob_path`, `blob_expires_at`, `error_code`, `created_at`, `updated_at` | duplicate documents are kept as rows so reports can count them |
 | `extracted_fields` | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | PII fields store the **masked** value only |
-| `review_tasks` | `id`, `document_id`, `kind` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and kind |
+| `review_tasks` | `id`, `document_id`, `type` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and type |
 | `accounts` | `id`, `account_key` (UNIQUE), `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | `account_key` = HMAC of normalized account number (F6) |
 | `transactions` | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit` (NOT NULL, default 0), `credit` (NOT NULL, default 0), `balance` (nullable), `row_index`, `txn_fingerprint`; **UNIQUE(`account_id`, `txn_fingerprint`)** | fingerprint instead of a raw multi-column unique key, because SQL treats NULLs as distinct and would let duplicates through |
 | `api_calls` | `id`, `document_id`, `batch_id`, `provider`, `endpoint`, `mode`, `attempt`, `status`, `http_status`, `latency_ms`, `pages_billed`, `input_tokens`, `output_tokens`, `est_cost_usd`, `est_cost_usd_max`, `pricing_version`, `created_at` | one row per attempt, including retries and failures |
@@ -278,7 +280,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Goal.** Let a person resolve exactly the items the system is unsure about, with minimal effort.
 
-**Review queue.** `GET /api/review/tasks?kind=&status=&batch_id=` lists tasks; the UI filters by kind.
+**Review queue.** `GET /api/review/tasks?type=&status=&batch_id=` lists tasks; the UI filters by type.
 
 **Classification review page.** Image on the left, the four labels as buttons on the right, model label + confidence displayed. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`).
 
