@@ -1,17 +1,28 @@
 """SQLAlchemy models (docs/design.md, section 3).
 
-M1 defines `batches`, `documents` and `api_calls` (read by the F1 cost-saved lookup).
-The remaining tables (extracted_fields, review_tasks, accounts, transactions,
-processing_events) are added with the milestones that use them.
+M1 defines `batches`, `documents` and `api_calls`; M2 adds `review_tasks`.
+The remaining tables (extracted_fields, accounts, transactions, processing_events) are
+added with the milestones that use them. Keep docs/database.md in step with this file.
 """
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, TypeDecorator
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    TypeDecorator,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from docflow.domain.enums import ReviewStatus
 from docflow.pipeline.states import DocumentStatus
 from docflow.storage.db import Base
 
@@ -108,3 +119,29 @@ class ApiCall(Base):
     est_cost_usd_max: Mapped[float | None] = mapped_column(Float)
     pricing_version: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ReviewTask(Base):
+    """Work a person must do on a document (F5). At most one pending task per document and type."""
+
+    __tablename__ = "review_tasks"
+    __table_args__ = (
+        Index(
+            "uq_review_tasks_pending",
+            "document_id",
+            "type",
+            unique=True,
+            sqlite_where=text("status = 'pending'"),
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("r"))
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    type: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default=ReviewStatus.PENDING, index=True)
+    reasons_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    document: Mapped[Document] = relationship()

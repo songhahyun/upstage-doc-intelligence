@@ -1,0 +1,12 @@
+{
+  "_note": "Recorded Upstage Classify response (M0 probe, docs/api-notes.md §1); body only.",
+  "_status": 400,
+  "body": {
+    "error": {
+      "message": "[Input Error] No text elements were detected in the input file.",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": null
+    }
+  }
+}

@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from docflow.config import Settings
+from docflow.pipeline.orchestrator import Pipeline
 from docflow.storage.blob_store import BlobStore
 
 
@@ -27,6 +28,11 @@ def get_blobs(request: Request) -> BlobStore:
     return request.app.state.blobs
 
 
+def get_pipeline(request: Request) -> Pipeline:
+    return request.app.state.pipeline
+
+
 DbSession = Annotated[Session, Depends(get_db)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 Blobs = Annotated[BlobStore, Depends(get_blobs)]
+AppPipeline = Annotated[Pipeline, Depends(get_pipeline)]

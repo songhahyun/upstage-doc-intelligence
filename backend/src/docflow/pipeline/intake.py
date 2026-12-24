@@ -16,7 +16,7 @@ from docflow.pipeline.states import DocumentStatus as S
 from docflow.pipeline.states import can_transition
 from docflow.pipeline.steps.dedupe import find_file_duplicate
 from docflow.storage.blob_store import BlobStore
-from docflow.storage.models import Batch, Document, utcnow
+from docflow.storage.models import Batch, Document, new_id, utcnow
 from docflow.utils.hashing import sha256_hex
 
 ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg"}
@@ -120,6 +120,38 @@ def ingest_files(
                 blobs.delete(key)
             raise
     return documents
+
+
+def ingest_new_batch(
+    session: Session,
+    blobs: BlobStore,
+    name: str | None,
+    files: list[IncomingFile],
+    *,
+    max_bytes: int,
+    max_files_per_batch: int,
+) -> tuple[Batch, list[Document]]:
+    """Create a batch together with its first files, in one transaction.
+
+    If the upload is rejected (or fails), the batch is not created either, so no batch is
+    left without documents. A batch of file duplicates only is still created: its
+    duplicate documents belong to it.
+    """
+    batch = Batch(id=new_id("b"), name=name)
+    session.add(batch)  # flushed with the first query inside ingest_files, under the lock
+    try:
+        documents = ingest_files(
+            session,
+            blobs,
+            batch,
+            files,
+            max_bytes=max_bytes,
+            max_files_per_batch=max_files_per_batch,
+        )
+    except Exception:
+        session.rollback()  # also discards the pending batch
+        raise
+    return batch, documents
 
 
 def _ingest_one(

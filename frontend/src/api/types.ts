@@ -1,4 +1,4 @@
-// Mirrors backend/src/docflow/api/schemas.py (feature F1).
+// Mirrors backend/src/docflow/api/schemas.py.
 export type DuplicateKind = "file" | "content_full" | "content_partial";
 
 export interface OverlapInfo {
@@ -55,9 +55,47 @@ export interface DocumentDetail {
   created_at: string;
   has_image: boolean;
   duplicate: DuplicateInfo | null;
+  classification: Classification | null;
+  failed_stage: string | null;
+  error_code: string | null;
+  pending_review_task_id: string | null;
+}
+
+// F2 result; label_final is null while the document waits for review.
+export interface Classification {
+  label_model: string | null;
+  confidence: number | null;
+  label_final: string | null;
+  label_source: "model" | "human" | null;
 }
 
 export interface BatchDetail extends Batch {
   status_counts: Record<string, number>;
   documents: DocumentDetail[];
+}
+
+// --- review (F5) ---
+export type ReviewType = "classification" | "extraction";
+export type ReviewStatus = "pending" | "resolved" | "discarded";
+// The four labels plus "others" ("none of these"), which ends without extraction.
+export type ClassificationLabel = "invoice" | "receipt" | "passport" | "bank_statement" | "others";
+
+export interface ReviewTask {
+  id: string;
+  type: ReviewType;
+  status: ReviewStatus;
+  reasons: string[];
+  created_at: string;
+  resolved_at: string | null;
+  document: DocumentDetail;
+}
+
+export interface ClassificationDecisionResult {
+  task: ReviewTask;
+  document_status: string;
+}
+
+export interface RetryResult {
+  document_id: string;
+  status: string;
 }

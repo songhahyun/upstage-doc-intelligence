@@ -1,14 +1,16 @@
 """Repository: documents.
 
-Feature: F1 (file-hash lookup, cost saved); F5/F7 add more queries.
+Feature: F1 (file-hash lookup, cost saved); F2 (claiming a document for a stage);
+F5/F7 add more queries.
 """
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from docflow.pipeline.states import DocumentStatus as S
-from docflow.storage.models import ApiCall, Document
+from docflow.pipeline.states import check_transition
+from docflow.storage.models import ApiCall, Document, utcnow
 
 # A document in one of these states is not an "original" a new upload can match:
 # FAILED may be reprocessed, and duplicates point at their own original.
@@ -33,3 +35,17 @@ def recorded_cost_usd(session: Session, document_id: str) -> float:
         ApiCall.document_id == document_id
     )
     return float(session.scalar(stmt) or 0.0)
+
+
+def claim(session: Session, document_id: str, current: S, target: S) -> bool:
+    """Move a document from `current` to `target` only if it is still in `current`.
+
+    A conditional UPDATE, so a document is picked up by one worker only. Commit afterwards.
+    """
+    check_transition(current, target)
+    result = session.execute(
+        update(Document)
+        .where(Document.id == document_id, Document.status == current)
+        .values(status=target, updated_at=utcnow())
+    )
+    return result.rowcount == 1

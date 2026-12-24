@@ -1,15 +1,50 @@
 // F1: multi-file upload into a batch; file duplicates are shown as a toast and as a banner
 // on the document row. Alerts stay until dismissed (dismissals persist across reloads).
+// F2: new files are classified in the background; the table polls until that is done and
+// links documents that need a class decision to the review page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { ApiError, createBatch, documentImageUrl, getBatch, uploadDocuments } from "../api/client";
-import type { DocumentDetail, UploadedDocument, UploadErrorResponse } from "../api/types";
+import {
+  ApiError,
+  createBatch,
+  documentImageUrl,
+  getBatch,
+  retryDocument,
+  uploadDocuments,
+} from "../api/client";
+import { formatDateTime, labelName, percent, shownClass, shownConfidence } from "../api/labels";
+import type { BatchDetail, DocumentDetail, UploadedDocument, UploadErrorResponse } from "../api/types";
 import DuplicateAlert from "../components/DuplicateAlert";
-import StatusBadge, { statusStyle } from "../components/StatusBadge";
+import ImageModal from "../components/ImageModal";
+import SortHeader, { nextSort, sortRows, type SortState } from "../components/SortHeader";
+import StatusBadge, { statusRank, statusStyle } from "../components/StatusBadge";
 
 const DISMISSED_KEY = "docflow.dismissedDuplicateAlerts";
+// Statuses that change on their own, so the batch is polled while any document has one.
+const RUNNING = new Set(["UPLOADED", "CLASSIFYING"]);
+
+function isRunning(batch: BatchDetail | undefined): boolean {
+  return batch?.documents.some((d) => RUNNING.has(d.status)) ?? false;
+}
+
+type SortKey = "status" | "class" | "confidence" | "uploaded";
+
+function sortValue(doc: DocumentDetail, key: SortKey): string | number | null {
+  switch (key) {
+    case "status":
+      return statusRank(doc.status);
+    case "class": {
+      const label = shownClass(doc.classification);
+      return label ? labelName(label) : null;
+    }
+    case "confidence":
+      return shownConfidence(doc.classification);
+    case "uploaded":
+      return Date.parse(doc.created_at);
+  }
+}
 
 function loadDismissed(): Set<string> {
   try {
@@ -42,24 +77,28 @@ export default function BatchUploadPage() {
   const [toasts, setToasts] = useState<UploadedDocument[]>([]);
   const [rejection, setRejection] = useState<UploadErrorResponse | string | null>(null);
   const { dismissed, dismiss } = useDismissed();
+  const [sort, setSort] = useState<SortState<SortKey> | null>(null);
+  const [preview, setPreview] = useState<DocumentDetail | null>(null);
 
   const batch = useQuery({
     queryKey: ["batch", batchId],
     queryFn: () => getBatch(batchId!),
     enabled: batchId !== null,
+    refetchInterval: (query) => (isRunning(query.state.data) ? 1500 : false),
+  });
+
+  const retry = useMutation({
+    mutationFn: retryDocument,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["batch", batchId] }),
   });
 
   const upload = useMutation({
-    mutationFn: async () => {
-      const id = batchId ?? (await createBatch(name.trim() || undefined)).id;
-      try {
-        return await uploadDocuments(id, files);
-      } finally {
-        if (id !== batchId) setParams({ batch: id });
-      }
-    },
+    // A new batch is created together with its files, so a rejected upload leaves no batch.
+    mutationFn: () =>
+      batchId ? uploadDocuments(batchId, files) : createBatch(files, name.trim() || undefined),
     onMutate: () => setRejection(null),
     onSuccess: (res) => {
+      if (res.batch_id !== batchId) setParams({ batch: res.batch_id });
       setFiles([]);
       setInputKey((k) => k + 1);
       setToasts((prev) => [...prev, ...res.documents.filter((d) => d.duplicate)]);
@@ -185,6 +224,9 @@ export default function BatchUploadPage() {
       </form>
 
       {rejection && <UploadRejection rejection={rejection} />}
+      {preview && (
+        <ImageModal src={documentImageUrl(preview.id)} title={preview.filename} onClose={() => setPreview(null)} />
+      )}
 
       {batchId && batch.isError && (
         <div role="alert" className="alert alert--error">
@@ -209,20 +251,33 @@ export default function BatchUploadPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col" style={{ width: "46%" }}>File</th>
-                  <th scope="col" style={{ width: "18%" }}>Status</th>
-                  <th scope="col" style={{ width: "24%" }}>Uploaded</th>
-                  <th scope="col" style={{ width: "12%" }}>Image</th>
+                  <th scope="col" style={{ width: "28%" }}>File</th>
+                  {(
+                    [
+                      ["status", "Status", "19%"],
+                      ["class", "Class", "16%"],
+                      ["confidence", "Confidence", "12%"],
+                      ["uploaded", "Uploaded", "17%"],
+                    ] as const
+                  ).map(([key, name, width]) => (
+                    <SortHeader key={key} sortKey={key} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} width={width}>
+                      {name}
+                    </SortHeader>
+                  ))}
+                  <th scope="col" style={{ width: "8%" }}>Image</th>
                 </tr>
               </thead>
               <tbody>
-                {batch.data.documents.map((d) => (
+                {sortRows(batch.data.documents, sort, sortValue).map((d) => (
                   <DocumentRow
                     key={d.id}
                     doc={d}
                     showAlert={d.duplicate !== null && !dismissed.has(d.id)}
                     onDismiss={() => dismiss(d.id)}
                     onViewOriginal={viewOriginal}
+                    onRetry={() => retry.mutate(d.id)}
+                    retrying={retry.isPending && retry.variables === d.id}
+                    onPreview={() => setPreview(d)}
                   />
                 ))}
               </tbody>
@@ -276,22 +331,54 @@ interface RowProps {
   showAlert: boolean;
   onDismiss: () => void;
   onViewOriginal: (batchId: string) => void;
+  onRetry: () => void;
+  retrying: boolean;
+  onPreview: () => void;
 }
 
-function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal }: RowProps) {
+function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retrying, onPreview }: RowProps) {
+  const cls = doc.classification;
   return (
     <>
       <tr>
         <th scope="row">{doc.filename}</th>
         <td>
-          <StatusBadge status={doc.status} />
+          <span className="cell-stack">
+            <StatusBadge status={doc.status} />
+            {doc.pending_review_task_id && doc.status === "CLASSIFICATION_REVIEW" && (
+              <Link to={`/review/classification/${encodeURIComponent(doc.pending_review_task_id)}`}>Set class</Link>
+            )}
+            {doc.status === "FAILED" && (
+              <>
+                <span className="meta">{doc.error_code}</span>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onRetry} disabled={retrying}>
+                  {retrying ? "Retrying…" : "Retry"}
+                </button>
+              </>
+            )}
+          </span>
         </td>
-        <td className="cell-muted">{new Date(doc.created_at).toLocaleString()}</td>
+        <td className="cell-muted">
+          <span className="cell-stack">
+            {labelName(shownClass(cls))}
+            {cls?.label_source === "human" && (
+              <>
+                <span className="meta">Set by you</span>
+                <span className="meta">
+                  Model said: {cls.label_model ? labelName(cls.label_model) : "no label"}
+                  {cls.confidence != null && ` · ${percent(cls.confidence)}`}
+                </span>
+              </>
+            )}
+          </span>
+        </td>
+        <td className="cell-muted">{percent(shownConfidence(cls))}</td>
+        <td className="cell-muted">{formatDateTime(doc.created_at)}</td>
         <td>
           {doc.has_image ? (
-            <a href={documentImageUrl(doc.id)} target="_blank" rel="noreferrer">
+            <button type="button" className="link-button" onClick={onPreview}>
               Open
-            </a>
+            </button>
           ) : (
             <span className="cell-muted">—</span>
           )}
@@ -299,7 +386,7 @@ function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal }: RowProps) {
       </tr>
       {showAlert && doc.duplicate && (
         <tr className="data-table__alert">
-          <td colSpan={4}>
+          <td colSpan={6}>
             <DuplicateAlert
               filename={doc.filename}
               info={doc.duplicate}

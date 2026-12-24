@@ -1,4 +1,14 @@
-import type { Batch, BatchDetail, UploadErrorResponse, UploadResponse } from "./types";
+import type {
+  BatchDetail,
+  ClassificationDecisionResult,
+  ClassificationLabel,
+  RetryResult,
+  ReviewStatus,
+  ReviewTask,
+  ReviewType,
+  UploadErrorResponse,
+  UploadResponse,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -32,20 +42,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function createBatch(name?: string): Promise<Batch> {
-  return api<Batch>("/batches", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: name || null }),
-  });
-}
-
-export function uploadDocuments(batchId: string, files: File[]): Promise<UploadResponse> {
+function filesForm(files: File[]): FormData {
   const form = new FormData();
   for (const file of files) form.append("files", file, file.name);
+  return form;
+}
+
+/** Create a batch with its first files. A rejected upload creates no batch. */
+export function createBatch(files: File[], name?: string): Promise<UploadResponse> {
+  const form = filesForm(files);
+  if (name) form.append("name", name);
+  return api<UploadResponse>("/batches", { method: "POST", body: form });
+}
+
+/** Add files to an existing batch. */
+export function uploadDocuments(batchId: string, files: File[]): Promise<UploadResponse> {
   return api<UploadResponse>(`/batches/${encodeURIComponent(batchId)}/documents`, {
     method: "POST",
-    body: form,
+    body: filesForm(files),
   });
 }
 
@@ -55,4 +69,39 @@ export function getBatch(batchId: string): Promise<BatchDetail> {
 
 export function documentImageUrl(documentId: string): string {
   return `/api/documents/${encodeURIComponent(documentId)}/image`;
+}
+
+export function retryDocument(documentId: string): Promise<RetryResult> {
+  return api<RetryResult>(`/documents/${encodeURIComponent(documentId)}/retry`, { method: "POST" });
+}
+
+export interface ReviewTaskFilter {
+  type?: ReviewType;
+  status?: ReviewStatus;
+  batch_id?: string;
+}
+
+export function listReviewTasks(filter: ReviewTaskFilter = {}): Promise<ReviewTask[]> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) if (value) params.set(key, value);
+  const query = params.toString();
+  return api<ReviewTask[]>(`/review/tasks${query ? `?${query}` : ""}`);
+}
+
+export function getReviewTask(taskId: string): Promise<ReviewTask> {
+  return api<ReviewTask>(`/review/tasks/${encodeURIComponent(taskId)}`);
+}
+
+export function resolveClassification(
+  taskId: string,
+  label: ClassificationLabel,
+): Promise<ClassificationDecisionResult> {
+  return api<ClassificationDecisionResult>(
+    `/review/tasks/${encodeURIComponent(taskId)}/classification`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }),
+    },
+  );
 }

@@ -108,6 +108,8 @@ Transitions are enforced in `pipeline/states.py`.
 
 ## 3. Data model
 
+Column types, keys and relationships of the implemented tables are in [database.md](database.md).
+
 PII rule: **raw owner name and raw account number never reach the database or logs.** Raw extraction output lives in the temporary blob store (same TTL as the image) and is deleted when the document reaches a terminal state.
 
 | Table | Key columns | Notes |
@@ -115,7 +117,7 @@ PII rule: **raw owner name and raw account number never reach the database or lo
 | `batches` | `id`, `created_at`, `name` | one upload session |
 | `documents` | `id`, `batch_id`, `filename`, `file_sha256` (indexed), `status`, `failed_stage`, `cls_label_model`, `cls_confidence`, `cls_label_final`, `cls_label_source` (`model`/`human`), `account_id` (nullable), `duplicate_kind` (nullable: `file`/`content_full`/`content_partial`), `duplicate_of_document_id` (nullable), `rows_inserted`, `rows_skipped_duplicate`, `blob_path`, `blob_expires_at`, `error_code`, `created_at`, `updated_at` | duplicate documents are kept as rows so reports can count them |
 | `extracted_fields` | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | PII fields store the **masked** value only |
-| `review_tasks` | `id`, `document_id`, `kind` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and kind |
+| `review_tasks` | `id`, `document_id`, `type` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and type |
 | `accounts` | `id`, `account_key` (UNIQUE), `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | `account_key` = HMAC of normalized account number (F6) |
 | `transactions` | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit` (NOT NULL, default 0), `credit` (NOT NULL, default 0), `balance` (nullable), `row_index`, `txn_fingerprint`; **UNIQUE(`account_id`, `txn_fingerprint`)** | fingerprint instead of a raw multi-column unique key, because SQL treats NULLs as distinct and would let duplicates through |
 | `api_calls` | `id`, `document_id`, `batch_id`, `provider`, `endpoint`, `mode`, `attempt`, `status`, `http_status`, `latency_ms`, `pages_billed`, `input_tokens`, `output_tokens`, `est_cost_usd`, `est_cost_usd_max`, `pricing_version`, `created_at` | one row per attempt, including retries and failures |
@@ -131,7 +133,7 @@ PII rule: **raw owner name and raw account number never reach the database or lo
 
 **Behavior.**
 
-1. `POST /api/batches` creates a batch; `POST /api/batches/{id}/documents` accepts multiple files (`png`, `jpg`, `jpeg`; max 10 MB each; max 50 files per batch).
+1. `POST /api/batches` creates a batch together with its first files (multipart: `files`, optional `name`); `POST /api/batches/{id}/documents` adds more files to it. Files: `png`, `jpg`, `jpeg`; max 10 MB each; max 50 per batch. If any file is rejected, nothing is stored, and a new batch is not created either, so no batch exists without documents. A batch whose files are all file duplicates is still created: the duplicate documents belong to it.
 2. **Level 1 — file duplicate (before any API call).** Compute `file_sha256`. If a document with the same hash exists in a non-failed state (anything except `FAILED`, `DUPLICATE_FILE`, `DISCARDED_DUPLICATE`), create the new document as `DUPLICATE_FILE` with `duplicate_of_document_id` set. No Upstage call is made. The saved cost is the matched document's recorded `est_cost_usd` total and is reported in F9.
 3. **Level 2 — content duplicate (different image, same statement).**
    - *Preliminary check* after extraction: compute the `account_key` and transaction fingerprints from the extracted values and compare with stored transactions. Result is advisory (the account number may still be corrected in review).
@@ -207,7 +209,9 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 - If `cls_confidence < τ_cls` → create a `classification` review task and set `CLASSIFICATION_REVIEW`.
 - Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
 - Final label `bank_statement` → continue to F3; any other label → `DONE_UNSUPPORTED` (tagged, no OCR/IE call, which saves cost).
-- A human-assigned label sets `cls_label_source = human` and resumes the pipeline.
+- A human-assigned label sets `cls_label_source = human` and resumes the pipeline. Besides the four labels, the reviewer can pick `others` ("none of these") for an image that is not one of the four types; it ends in `DONE_UNSUPPORTED`.
+- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time. A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
+- HTTP 429, 5xx, timeouts and network errors are retried (`UPSTAGE_MAX_ATTEMPTS`, exponential backoff from `UPSTAGE_RETRY_BACKOFF_SECONDS`); other 4xx fail at once. A failure sets `FAILED` with `failed_stage = classify` and an `error_code` (`classify_http_<status>`, `classify_timeout`, `classify_network_error`, `classify_bad_response`, `missing_api_key`, `image_missing`, `internal_error`); `POST /api/documents/{id}/retry` classifies it again.
 
 **Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
 
@@ -278,9 +282,9 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Goal.** Let a person resolve exactly the items the system is unsure about, with minimal effort.
 
-**Review queue.** `GET /api/review/tasks?kind=&status=&batch_id=` lists tasks; the UI filters by kind.
+**Review queue.** `GET /api/review/tasks?type=&status=&batch_id=` lists tasks; the UI filters by type.
 
-**Classification review page.** Image on the left, the four labels as buttons on the right, model label + confidence displayed. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`).
+**Classification review page.** Image on the left, the four labels (plus "None of these") as buttons on the right, model label + confidence + review reasons displayed; keys 1–5 pick a label. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`) and opens the next pending classification task. A second decision on a closed task returns 409.
 
 **Extraction review page.**
 
@@ -390,8 +394,8 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | liveness |
-| POST | `/api/batches` | create batch |
-| POST | `/api/batches/{id}/documents` | upload files (F1) |
+| POST | `/api/batches` | create a batch with its first files (F1) |
+| POST | `/api/batches/{id}/documents` | add files to a batch (F1) |
 | GET | `/api/batches/{id}` | batch status and counters |
 | GET | `/api/documents/{id}` | document detail incl. `duplicate` info |
 | GET | `/api/documents/{id}/image` | image (until TTL) |
@@ -408,6 +412,7 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | Variable | Purpose |
 |---|---|
 | `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
+| `UPSTAGE_TIMEOUT_SECONDS`, `UPSTAGE_MAX_ATTEMPTS`, `UPSTAGE_RETRY_BACKOFF_SECONDS` | per-request timeout and retry policy |
 | `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
 | `TAU_CLS`, `TAU_OCR` | thresholds (IE confidence is `high` / `low`, so there is no `TAU_IE`) |
 | `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |

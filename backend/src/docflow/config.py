@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     upstage_api_key: str = ""
     upstage_base_url: str = "https://api.upstage.ai"
     solar_model: str = "solar-mini-4-5"
+    upstage_timeout_seconds: float = 60.0
+    upstage_max_attempts: int = 3  # first try + retries on 429/5xx/timeouts
+    upstage_retry_backoff_seconds: float = 0.5  # doubles after each retry
 
     # Confidence thresholds (initial values; tune with evals).
     # No tau_ie: Information Extract confidence is "high"/"low" only (docs/api-notes.md §2).
