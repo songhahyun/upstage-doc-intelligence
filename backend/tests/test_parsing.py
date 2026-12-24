@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from docflow.evals.normalize import (
+from docflow.domain.parsing import (
     amounts_equal,
     normalize_account,
     normalize_amount,

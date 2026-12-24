@@ -1,7 +1,7 @@
 from decimal import Decimal
 
+from docflow.domain.parsing import normalize_amount
 from docflow.domain.statement_rows import prepare_rows
-from docflow.evals.normalize import normalize_amount
 
 
 def amount(value):

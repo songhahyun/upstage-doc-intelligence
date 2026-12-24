@@ -31,7 +31,7 @@ AS_PRINTED = (
 
 # First-level properties must be string/number/integer/array (no objects); see api-notes §2.
 # Amounts are strings: a number type turns blank cells into 0, and the printed text is
-# what the grounding check compares with OCR. docflow.evals.normalize parses them.
+# what the grounding check compares with OCR. docflow.domain.parsing parses them.
 BANK_STATEMENT_SCHEMA = {
     "type": "object",
     "properties": {
