@@ -7,7 +7,7 @@ and required fields (rules 4-5) in docflow.domain.validators.
 
 TODO:
 - Combine all rules into one per-field review decision for the API (F4); the
-  eval runner (scripts/run_eval.py, on feat/m8-evals) does this for now.
+  eval runner (scripts/run_eval.py) does this for now.
 """
 from __future__ import annotations
 
