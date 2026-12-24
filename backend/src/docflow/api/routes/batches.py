@@ -1,14 +1,18 @@
-"""Routes for F1: create a batch, upload files (with duplicate info), batch status."""
+"""Routes for F1: create a batch, upload files (with duplicate info), batch status.
+
+After an upload, new originals are classified in the background (F2); file duplicates
+never reach the pipeline, so they cost no API call.
+"""
 from __future__ import annotations
 
 from collections import Counter
 from typing import Annotated
 
-from fastapi import APIRouter, Body, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from docflow.api.deps import AppSettings, Blobs, DbSession
+from docflow.api.deps import AppPipeline, AppSettings, Blobs, DbSession
 from docflow.api.routes.documents import document_out
 from docflow.api.schemas import (
     BatchCreate,
@@ -20,6 +24,7 @@ from docflow.api.schemas import (
     UploadResponse,
 )
 from docflow.pipeline.intake import IncomingFile, UploadRejected, clean_filename, ingest_files
+from docflow.pipeline.states import DocumentStatus as S
 from docflow.pipeline.steps.dedupe import duplicate_info
 from docflow.storage.models import Batch
 
@@ -56,6 +61,8 @@ def upload_documents(
     session: DbSession,
     blobs: Blobs,
     settings: AppSettings,
+    pipeline: AppPipeline,
+    background: BackgroundTasks,
 ) -> UploadResponse | JSONResponse:
     batch = _get_batch(session, batch_id)
     limit = settings.max_upload_bytes
@@ -81,6 +88,10 @@ def upload_documents(
             errors=[FileErrorOut(**vars(e)) for e in exc.errors],
         )
         return JSONResponse(status_code=422, content=body.model_dump())
+
+    new_ids = [d.id for d in documents if d.status == S.UPLOADED]
+    if new_ids:
+        background.add_task(pipeline.process_documents, new_ids)
 
     return UploadResponse(
         batch_id=batch.id,

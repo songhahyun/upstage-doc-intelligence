@@ -7,7 +7,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from docflow.api.routes import batches, documents, health, reports, review
+from docflow.clients.base import UpstageHttp
+from docflow.clients.upstage_classify import UpstageClassifyClient
 from docflow.config import Settings, get_settings
+from docflow.pipeline.orchestrator import Pipeline
 from docflow.storage.blob_store import BlobStore
 from docflow.storage.db import create_db_engine, create_session_factory, init_db
 
@@ -15,11 +18,19 @@ from docflow.storage.db import create_db_engine, create_session_factory, init_db
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     engine = create_db_engine(settings.database_url)  # does not connect yet
+    upstage = UpstageHttp(
+        settings.upstage_api_key,
+        settings.upstage_base_url,
+        timeout_seconds=settings.upstage_timeout_seconds,
+        max_attempts=settings.upstage_max_attempts,
+        backoff_seconds=settings.upstage_retry_backoff_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         init_db(engine)
         yield
+        upstage.close()
         engine.dispose()
 
     app = FastAPI(
@@ -29,6 +40,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
     app.state.blobs = BlobStore(settings.blob_dir, settings.blob_ttl_hours)
+    app.state.pipeline = Pipeline(
+        app.state.session_factory,
+        app.state.blobs,
+        UpstageClassifyClient(upstage),
+        tau_cls=settings.tau_cls,
+        max_concurrency=settings.max_concurrency,
+    )
 
     app.include_router(health.router, prefix="/api")
     app.include_router(batches.router, prefix="/api")

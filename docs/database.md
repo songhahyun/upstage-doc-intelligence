@@ -6,7 +6,7 @@ This page describes the tables, their columns, keys and relationships. The sourc
 
 - **Engine.** SQLite by default (`DATABASE_URL=sqlite:///./data/docflow.db`). The schema avoids SQLite-only features so it also runs on Postgres.
 - **Schema creation.** On startup, `init_db` calls `Base.metadata.create_all` ([db.py](../backend/src/docflow/storage/db.py)). This creates missing tables but does **not** add columns to existing tables: after changing a column locally, delete `data/docflow.db`. Migrations (Alembic) arrive with deployment in M9.
-- **Primary keys.** `batches` and `documents` use prefixed string ids (`b_<uuid4 hex>`, `d_<uuid4 hex>`) so ids are readable in logs and URLs. Log-style tables (`api_calls`) use an auto-increment integer.
+- **Primary keys.** `batches`, `documents` and `review_tasks` use prefixed string ids (`b_…`, `d_…`, `r_…` followed by a uuid4 hex) so ids are readable in logs and URLs. Log-style tables (`api_calls`) use an auto-increment integer.
 - **Timestamps.** Stored in UTC and always returned timezone-aware (`UTCDateTime`); naive datetimes are rejected on write.
 - **Foreign keys.** Enforced in SQLite with `PRAGMA foreign_keys=ON` on every connection.
 - **PII rule.** Raw owner names and raw account numbers never reach the database. PII columns hold masked values only (F6).
@@ -40,7 +40,7 @@ erDiagram
 | `transactions.account_id` | `accounts.id` | many → one | |
 | `transactions.document_id` | `documents.id` | many → one | the statement the row was first stored from |
 
-## Implemented tables (M1)
+## Implemented tables (M1, M2)
 
 ### `batches`
 
@@ -92,16 +92,32 @@ One row per external call attempt, including retries and failures (F8). M1 only 
 | `endpoint` | string(64) | no | | e.g. `document-classify` |
 | `mode` | string(32) | yes | | API mode, where the endpoint has one |
 | `attempt` | integer | no | | 1 for the first try; default 1 |
-| `status` | string(16) | no | | outcome of the attempt |
+| `status` | string(16) | no | | `success` or `error`; Classify's "no text" HTTP 400 counts as `success` (an outcome, not a failed call) |
 | `http_status` | integer | yes | | |
 | `latency_ms` | integer | yes | | |
-| `pages_billed` | integer | yes | | for page-billed endpoints |
+| `pages_billed` | integer | yes | | for page-billed endpoints; set on 2xx responses |
 | `input_tokens` | integer | yes | | for token-billed endpoints |
 | `output_tokens` | integer | yes | | |
-| `est_cost_usd` | float | yes | | estimated cost |
-| `est_cost_usd_max` | float | yes | | upper bound when the tier is unknown |
-| `pricing_version` | string(32) | yes | | version of `pricing.yaml` used |
+| `est_cost_usd` | float | yes | | estimated cost (filled from M6) |
+| `est_cost_usd_max` | float | yes | | upper bound when the tier is unknown (M6) |
+| `pricing_version` | string(32) | yes | | version of `pricing.yaml` used (M6) |
 | `created_at` | datetime (UTC) | no | | |
+
+### `review_tasks`
+
+Work a person must do on a document (F5). M2 creates `classification` tasks; `extraction` tasks arrive in M4.
+
+| Column | Type | Null | Key | Description |
+|---|---|---|---|---|
+| `id` | string(40) | no | PK | `r_<uuid4 hex>` |
+| `document_id` | string(40) | no | FK → `documents.id`, indexed | |
+| `type` | string(16) | no | | `classification` or `extraction` |
+| `status` | string(16) | no | indexed | `pending`, `resolved` or `discarded` |
+| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text` |
+| `created_at` | datetime (UTC) | no | | |
+| `resolved_at` | datetime (UTC) | yes | | set when the task is closed |
+
+Constraint: unique partial index `uq_review_tasks_pending` on (`document_id`, `type`) where `status = 'pending'`, so a document has at most one open task of each type. A task is closed with a conditional update (`… WHERE status = 'pending'`), so two concurrent decisions cannot both succeed.
 
 ## Planned tables
 
@@ -109,7 +125,6 @@ Columns are from [design.md §3](design.md#3-data-model); types and keys are set
 
 | Table | Milestone | Columns | Keys and constraints |
 |---|---|---|---|
-| `review_tasks` | M2 | `id`, `document_id`, `type` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | FK `document_id`; one open task per (`document_id`, `type`) |
 | `extracted_fields` | M3 | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | FK `document_id`; PII fields hold masked values only |
 | `accounts` | M5 | `id`, `account_key`, `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | UNIQUE `account_key` (HMAC of the normalized account number) |
 | `transactions` | M5 | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit`, `credit`, `balance`, `row_index`, `txn_fingerprint` | FKs `account_id`, `document_id`; UNIQUE (`account_id`, `txn_fingerprint`); `debit`/`credit` NOT NULL default 0 |

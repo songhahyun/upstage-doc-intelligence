@@ -1,8 +1,167 @@
-"""Per-document state machine runner with batch fan-out (bounded concurrency).
+"""Per-document pipeline runner with batch fan-out (bounded concurrency).
 
-Feature: F1-F7 (see docs/design.md)
+Feature: F2 and F5 classification review (M2); extraction (F3/F4) plugs into
+`start_extraction` in M3.
+
+Each document is claimed with a conditional status update before work starts, so a
+document is processed by one worker only, and a review decision resumes it exactly once.
 
 TODO:
-- Resume documents from persisted state after a restart
-- Record processing_events per stage
+- Resume documents left in UPLOADED/CLASSIFYING after a restart
+- Record processing_events per stage (M6)
 """
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from docflow.domain.classification_policy import final_action
+from docflow.domain.enums import LabelSource, ReviewStatus, ReviewType
+from docflow.pipeline.states import DocumentStatus as S
+from docflow.pipeline.steps import classify as classify_step
+from docflow.storage.blob_store import BlobStore
+from docflow.storage.models import Document, ReviewTask
+from docflow.storage.repositories import documents_repo, review_repo
+
+log = logging.getLogger(__name__)
+
+# Where a manual retry resumes a FAILED document.
+RETRY_TARGETS = {classify_step.STAGE: S.CLASSIFYING, "extract": S.EXTRACTING}
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    """The request does not fit the current state (already resolved, wrong status…)."""
+
+
+class Pipeline:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        blobs: BlobStore,
+        classifier: classify_step.Classifier,
+        *,
+        tau_cls: float,
+        max_concurrency: int,
+    ) -> None:
+        self.session_factory = session_factory
+        self.blobs = blobs
+        self.classifier = classifier
+        self.tau_cls = tau_cls
+        self.max_concurrency = max(1, max_concurrency)
+
+    # --- running documents ---------------------------------------------------
+
+    def process_documents(self, document_ids: list[str]) -> None:
+        """Run newly uploaded documents, at most `max_concurrency` at a time."""
+        if len(document_ids) <= 1 or self.max_concurrency == 1:
+            for document_id in document_ids:
+                self.process_document(document_id)
+            return
+        workers = min(self.max_concurrency, len(document_ids))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pipeline") as pool:
+            list(pool.map(self.process_document, document_ids))
+
+    def process_document(self, document_id: str) -> None:
+        with self.session_factory() as session:
+            claimed = documents_repo.claim(session, document_id, S.UPLOADED, S.CLASSIFYING)
+            session.commit()
+        if claimed:
+            self.classify_document(document_id)
+
+    def classify_document(self, document_id: str) -> None:
+        """Classify a document already in CLASSIFYING, then continue if it is final."""
+        try:
+            with self.session_factory() as session:
+                doc = session.get(Document, document_id)
+                if doc is None or doc.status != S.CLASSIFYING:
+                    return
+                status = classify_step.run(
+                    session, doc, classifier=self.classifier, blobs=self.blobs, tau_cls=self.tau_cls
+                )
+                session.commit()
+        except Exception:
+            log.exception("classification crashed for %s", document_id)
+            self._mark_crashed(document_id, S.CLASSIFYING, classify_step.STAGE)
+            return
+        if status == S.EXTRACTING:
+            self.start_extraction(document_id)
+
+    def start_extraction(self, document_id: str) -> None:
+        """Run OCR, IE and the gate for a document in EXTRACTING. Arrives in M3 (F3/F4).
+
+        Until then the document stays EXTRACTING. Called exactly once per document that
+        reaches EXTRACTING, whether the label came from the model or a reviewer.
+        """
+        log.info("extraction for %s is not implemented yet (M3)", document_id)
+
+    def _mark_crashed(self, document_id: str, running: S, stage: str) -> None:
+        """An unexpected error must not leave a document stuck in a running state."""
+        with self.session_factory() as session:
+            doc = session.get(Document, document_id)
+            if doc is not None and doc.status == running:
+                doc.status = S.FAILED
+                doc.failed_stage = stage
+                doc.error_code = "internal_error"
+                session.commit()
+
+    # --- human decisions -----------------------------------------------------
+
+    def resolve_classification(self, session: Session, task_id: str, label: str) -> S:
+        """Apply a reviewer's label and return the document's next status. Commits.
+
+        The caller starts extraction when the result is EXTRACTING.
+        """
+        task = session.get(ReviewTask, task_id)
+        if task is None:
+            raise NotFound("Review task not found.")
+        if task.type != ReviewType.CLASSIFICATION:
+            raise Conflict("This is not a classification review task.")
+        if task.status != ReviewStatus.PENDING:
+            raise Conflict("This review task is already closed.")
+
+        target = classify_step.next_status(final_action(label))
+        document_id = task.document_id
+        if not review_repo.close_pending(session, task_id, ReviewStatus.RESOLVED):
+            session.rollback()
+            raise Conflict("This review task is already closed.")
+        if not documents_repo.claim(session, document_id, S.CLASSIFICATION_REVIEW, target):
+            session.rollback()
+            raise Conflict("The document is no longer waiting for classification review.")
+        doc = session.get(Document, document_id)
+        doc.cls_label_final = label
+        doc.cls_label_source = LabelSource.HUMAN
+        session.commit()
+        return target
+
+    def retry(self, session: Session, document_id: str) -> S:
+        """Move a FAILED document back to the stage that failed. Commits.
+
+        The caller then runs `resume(document_id, status)`.
+        """
+        doc = session.get(Document, document_id)
+        if doc is None:
+            raise NotFound("Document not found.")
+        if doc.status != S.FAILED:
+            raise Conflict("Only failed documents can be retried.")
+        target = RETRY_TARGETS.get(doc.failed_stage or "")
+        if target is None:
+            raise Conflict(f"Cannot resume from stage {doc.failed_stage!r}.")
+        if not documents_repo.claim(session, document_id, S.FAILED, target):
+            session.rollback()
+            raise Conflict("The document is already being retried.")
+        doc.failed_stage = None
+        doc.error_code = None
+        session.commit()
+        return target
+
+    def resume(self, document_id: str, status: S) -> None:
+        if status == S.CLASSIFYING:
+            self.classify_document(document_id)
+        elif status == S.EXTRACTING:
+            self.start_extraction(document_id)

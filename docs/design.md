@@ -209,7 +209,9 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 - If `cls_confidence < τ_cls` → create a `classification` review task and set `CLASSIFICATION_REVIEW`.
 - Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
 - Final label `bank_statement` → continue to F3; any other label → `DONE_UNSUPPORTED` (tagged, no OCR/IE call, which saves cost).
-- A human-assigned label sets `cls_label_source = human` and resumes the pipeline.
+- A human-assigned label sets `cls_label_source = human` and resumes the pipeline. Besides the four labels, the reviewer can pick `others` ("none of these") for an image that is not one of the four types; it ends in `DONE_UNSUPPORTED`.
+- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time. A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
+- HTTP 429, 5xx, timeouts and network errors are retried (`UPSTAGE_MAX_ATTEMPTS`, exponential backoff from `UPSTAGE_RETRY_BACKOFF_SECONDS`); other 4xx fail at once. A failure sets `FAILED` with `failed_stage = classify` and an `error_code` (`classify_http_<status>`, `classify_timeout`, `classify_network_error`, `classify_bad_response`, `missing_api_key`, `image_missing`, `internal_error`); `POST /api/documents/{id}/retry` classifies it again.
 
 **Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
 
@@ -282,7 +284,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Review queue.** `GET /api/review/tasks?type=&status=&batch_id=` lists tasks; the UI filters by type.
 
-**Classification review page.** Image on the left, the four labels as buttons on the right, model label + confidence displayed. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`).
+**Classification review page.** Image on the left, the four labels (plus "None of these") as buttons on the right, model label + confidence + review reasons displayed; keys 1–5 pick a label. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`) and opens the next pending classification task. A second decision on a closed task returns 409.
 
 **Extraction review page.**
 
@@ -410,6 +412,7 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | Variable | Purpose |
 |---|---|
 | `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
+| `UPSTAGE_TIMEOUT_SECONDS`, `UPSTAGE_MAX_ATTEMPTS`, `UPSTAGE_RETRY_BACKOFF_SECONDS` | per-request timeout and retry policy |
 | `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
 | `TAU_CLS`, `TAU_OCR` | thresholds (IE confidence is `high` / `low`, so there is no `TAU_IE`) |
 | `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |

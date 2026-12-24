@@ -4,8 +4,6 @@ from __future__ import annotations
 import threading
 from datetime import UTC, datetime, timedelta
 
-import respx
-
 from docflow.pipeline.intake import IncomingFile, clean_filename, ingest_files
 from docflow.pipeline.states import DocumentStatus as S
 from docflow.storage.models import ApiCall, Batch, Document
@@ -156,12 +154,13 @@ def test_cost_saved_is_the_originals_recorded_cost(client, app):
     assert abs(dup["duplicate"]["cost_saved_usd"] - 0.0425) < 1e-9
 
 
-def test_upload_makes_no_external_http_call(client):
-    with respx.mock(assert_all_called=False) as mock:
-        batch = new_batch(client)
-        upload(client, batch, ("a.png", png("a")))
-        upload(client, batch, ("a.png", png("a")))
-    assert mock.calls.call_count == 0
+def test_file_duplicate_makes_no_external_http_call(client, upstage):
+    batch = new_batch(client)
+    upload(client, batch, ("a.png", png("a")))  # the original is classified (M2)
+    assert upstage.calls.call_count == 1
+    upload(client, batch, ("a.png", png("a")))
+    upload(client, new_batch(client), ("a_copy.png", png("a")))
+    assert upstage.calls.call_count == 1
 
 
 def test_concurrent_uploads_of_the_same_file_yield_one_original(app, client):
@@ -246,7 +245,8 @@ def test_batch_detail_counts_statuses(client):
     batch = new_batch(client)
     upload(client, batch, ("a.png", png("a")), ("b.png", png("b")), ("a2.png", png("a")))
     detail = client.get(f"/api/batches/{batch}").json()
-    assert detail["status_counts"] == {S.UPLOADED: 2, S.DUPLICATE_FILE: 1}
+    # The two originals were classified as receipts (default mock) after the upload.
+    assert detail["status_counts"] == {S.DONE_UNSUPPORTED: 2, S.DUPLICATE_FILE: 1}
     assert len(detail["documents"]) == 3
 
 

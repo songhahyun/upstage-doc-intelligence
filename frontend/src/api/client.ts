@@ -1,4 +1,15 @@
-import type { Batch, BatchDetail, UploadErrorResponse, UploadResponse } from "./types";
+import type {
+  Batch,
+  BatchDetail,
+  ClassificationDecisionResult,
+  ClassificationLabel,
+  RetryResult,
+  ReviewStatus,
+  ReviewTask,
+  ReviewType,
+  UploadErrorResponse,
+  UploadResponse,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -55,4 +66,39 @@ export function getBatch(batchId: string): Promise<BatchDetail> {
 
 export function documentImageUrl(documentId: string): string {
   return `/api/documents/${encodeURIComponent(documentId)}/image`;
+}
+
+export function retryDocument(documentId: string): Promise<RetryResult> {
+  return api<RetryResult>(`/documents/${encodeURIComponent(documentId)}/retry`, { method: "POST" });
+}
+
+export interface ReviewTaskFilter {
+  type?: ReviewType;
+  status?: ReviewStatus;
+  batch_id?: string;
+}
+
+export function listReviewTasks(filter: ReviewTaskFilter = {}): Promise<ReviewTask[]> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) if (value) params.set(key, value);
+  const query = params.toString();
+  return api<ReviewTask[]>(`/review/tasks${query ? `?${query}` : ""}`);
+}
+
+export function getReviewTask(taskId: string): Promise<ReviewTask> {
+  return api<ReviewTask>(`/review/tasks/${encodeURIComponent(taskId)}`);
+}
+
+export function resolveClassification(
+  taskId: string,
+  label: ClassificationLabel,
+): Promise<ClassificationDecisionResult> {
+  return api<ClassificationDecisionResult>(
+    `/review/tasks/${encodeURIComponent(taskId)}/classification`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }),
+    },
+  );
 }
