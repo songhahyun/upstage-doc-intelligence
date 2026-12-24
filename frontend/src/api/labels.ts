@@ -1,5 +1,5 @@
 // Display names for classification labels and review reasons (F2/F5).
-import type { ClassificationLabel } from "./types";
+import type { Classification, ClassificationLabel } from "./types";
 
 export const LABEL_CHOICES: { label: ClassificationLabel; name: string; hint: string }[] = [
   { label: "bank_statement", name: "Bank statement", hint: "Continues to information extraction" },
@@ -12,7 +12,7 @@ export const LABEL_CHOICES: { label: ClassificationLabel; name: string; hint: st
 const LABEL_NAMES: Record<string, string> = Object.fromEntries(
   LABEL_CHOICES.map((c) => [c.label, c.name]),
 );
-LABEL_NAMES.others = "Other";
+LABEL_NAMES.others = "Others";
 
 export function labelName(label: string | null | undefined): string {
   if (!label) return "—";
@@ -33,4 +33,22 @@ export function reasonText(reason: string): string {
 
 export function percent(confidence: number | null | undefined): string {
   return confidence == null ? "—" : `${Math.round(confidence * 100)}%`;
+}
+
+// Dates are always shown in English, whatever the browser locale (e.g. "Dec 24, 2026, 10:03:10 AM").
+const DATE_TIME = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "medium" });
+
+export function formatDateTime(iso: string): string {
+  return DATE_TIME.format(new Date(iso));
+}
+
+/** The class shown for a document: the final label, or the model's guess while in review. */
+export function shownClass(cls: Classification | null): string | null {
+  return cls?.label_final ?? cls?.label_model ?? null;
+}
+
+/** The model's confidence, or null when a reviewer chose the label (the score was for the
+ * model's label, not necessarily the one shown). */
+export function shownConfidence(cls: Classification | null): number | null {
+  return cls && cls.label_source !== "human" ? cls.confidence : null;
 }

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { listReviewTasks } from "../api/client";
-import { labelName, percent, reasonText } from "../api/labels";
+import { formatDateTime, labelName, percent, reasonText } from "../api/labels";
 import type { ReviewTask, ReviewType } from "../api/types";
 
 const FILTERS: { value: ReviewType | null; name: string }[] = [
@@ -67,10 +67,11 @@ export default function ReviewQueuePage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col" style={{ width: "34%" }}>File</th>
-                    <th scope="col" style={{ width: "14%" }}>Type</th>
+                    <th scope="col" style={{ width: "30%" }}>File</th>
+                    <th scope="col" style={{ width: "10%" }}>Type</th>
                     <th scope="col" style={{ width: "22%" }}>Why</th>
-                    <th scope="col" style={{ width: "18%" }}>Model says</th>
+                    <th scope="col" style={{ width: "14%" }}>Model class</th>
+                    <th scope="col" style={{ width: "12%" }}>Confidence</th>
                     <th scope="col" style={{ width: "12%" }}>
                       <span className="visually-hidden">Action</span>
                     </th>
@@ -82,7 +83,7 @@ export default function ReviewQueuePage() {
                       <th scope="row">
                         <span className="cell-title">{t.document.filename}</span>
                         <span className="meta">
-                          Batch {t.document.batch_id} · {new Date(t.created_at).toLocaleString()}
+                          Batch {t.document.batch_id} · {formatDateTime(t.created_at)}
                         </span>
                       </th>
                       <td className="cell-muted">{t.type === "classification" ? "Class" : "Fields"}</td>
@@ -95,11 +96,8 @@ export default function ReviewQueuePage() {
                           ))}
                         </span>
                       </td>
-                      <td className="cell-muted">
-                        {t.document.classification
-                          ? `${labelName(t.document.classification.label_model)} · ${percent(t.document.classification.confidence)}`
-                          : "—"}
-                      </td>
+                      <td className="cell-muted">{labelName(t.document.classification?.label_model)}</td>
+                      <td className="cell-muted">{percent(t.document.classification?.confidence)}</td>
                       <td>
                         <Link className="btn btn--soft btn--sm" to={reviewPath(t)}>
                           {t.type === "classification" ? "Set class" : "Review"}

@@ -17,6 +17,27 @@ const STATUS_STYLE: Record<string, { label: string; tone: Tone }> = {
   FAILED: { label: "Failed", tone: "error" },
 };
 
+// Sort order for the Status column: what needs a person first, then running, then finished.
+const STATUS_ORDER = [
+  "CLASSIFICATION_REVIEW",
+  "EXTRACTION_REVIEW",
+  "FAILED",
+  "UPLOADED",
+  "CLASSIFYING",
+  "EXTRACTING",
+  "AUTO_APPROVED",
+  "CONFIRMED",
+  "STORED",
+  "DONE_UNSUPPORTED",
+  "DUPLICATE_FILE",
+  "DISCARDED_DUPLICATE",
+];
+
+export function statusRank(status: string): number {
+  const i = STATUS_ORDER.indexOf(status);
+  return i === -1 ? STATUS_ORDER.length : i;
+}
+
 export function statusStyle(status: string): { label: string; tone: Tone } {
   return STATUS_STYLE[status] ?? { label: status, tone: "neutral" };
 }

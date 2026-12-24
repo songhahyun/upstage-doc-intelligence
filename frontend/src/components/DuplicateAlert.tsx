@@ -1,3 +1,4 @@
+import { formatDateTime } from "../api/labels";
 import type { DuplicateInfo } from "../api/types";
 
 interface Props {
@@ -10,7 +11,7 @@ interface Props {
 
 // Feature F1: duplicate alert shown on upload, on the document row, and on the review page.
 export default function DuplicateAlert({ filename, info, onViewOriginal, onDiscard, onDismiss }: Props) {
-  const when = new Date(info.matched_at).toLocaleString();
+  const when = formatDateTime(info.matched_at);
   let message: string;
   if (info.kind === "file") {
     message = `"${filename}" was already uploaded on ${when} (batch ${info.matched_batch_id}). It was skipped, so no API cost was incurred.`;

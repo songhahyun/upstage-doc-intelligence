@@ -14,10 +14,12 @@ import {
   retryDocument,
   uploadDocuments,
 } from "../api/client";
-import { labelName, percent } from "../api/labels";
+import { formatDateTime, labelName, percent, shownClass, shownConfidence } from "../api/labels";
 import type { BatchDetail, DocumentDetail, UploadedDocument, UploadErrorResponse } from "../api/types";
 import DuplicateAlert from "../components/DuplicateAlert";
-import StatusBadge, { statusStyle } from "../components/StatusBadge";
+import ImageModal from "../components/ImageModal";
+import SortHeader, { nextSort, sortRows, type SortState } from "../components/SortHeader";
+import StatusBadge, { statusRank, statusStyle } from "../components/StatusBadge";
 
 const DISMISSED_KEY = "docflow.dismissedDuplicateAlerts";
 // Statuses that change on their own, so the batch is polled while any document has one.
@@ -25,6 +27,23 @@ const RUNNING = new Set(["UPLOADED", "CLASSIFYING"]);
 
 function isRunning(batch: BatchDetail | undefined): boolean {
   return batch?.documents.some((d) => RUNNING.has(d.status)) ?? false;
+}
+
+type SortKey = "status" | "class" | "confidence" | "uploaded";
+
+function sortValue(doc: DocumentDetail, key: SortKey): string | number | null {
+  switch (key) {
+    case "status":
+      return statusRank(doc.status);
+    case "class": {
+      const label = shownClass(doc.classification);
+      return label ? labelName(label) : null;
+    }
+    case "confidence":
+      return shownConfidence(doc.classification);
+    case "uploaded":
+      return Date.parse(doc.created_at);
+  }
 }
 
 function loadDismissed(): Set<string> {
@@ -58,6 +77,8 @@ export default function BatchUploadPage() {
   const [toasts, setToasts] = useState<UploadedDocument[]>([]);
   const [rejection, setRejection] = useState<UploadErrorResponse | string | null>(null);
   const { dismissed, dismiss } = useDismissed();
+  const [sort, setSort] = useState<SortState<SortKey> | null>(null);
+  const [preview, setPreview] = useState<DocumentDetail | null>(null);
 
   const batch = useQuery({
     queryKey: ["batch", batchId],
@@ -207,6 +228,9 @@ export default function BatchUploadPage() {
       </form>
 
       {rejection && <UploadRejection rejection={rejection} />}
+      {preview && (
+        <ImageModal src={documentImageUrl(preview.id)} title={preview.filename} onClose={() => setPreview(null)} />
+      )}
 
       {batchId && batch.isError && (
         <div role="alert" className="alert alert--error">
@@ -231,15 +255,24 @@ export default function BatchUploadPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col" style={{ width: "34%" }}>File</th>
-                  <th scope="col" style={{ width: "20%" }}>Status</th>
-                  <th scope="col" style={{ width: "22%" }}>Class</th>
-                  <th scope="col" style={{ width: "14%" }}>Uploaded</th>
-                  <th scope="col" style={{ width: "10%" }}>Image</th>
+                  <th scope="col" style={{ width: "28%" }}>File</th>
+                  {(
+                    [
+                      ["status", "Status", "19%"],
+                      ["class", "Class", "16%"],
+                      ["confidence", "Confidence", "12%"],
+                      ["uploaded", "Uploaded", "17%"],
+                    ] as const
+                  ).map(([key, name, width]) => (
+                    <SortHeader key={key} sortKey={key} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} width={width}>
+                      {name}
+                    </SortHeader>
+                  ))}
+                  <th scope="col" style={{ width: "8%" }}>Image</th>
                 </tr>
               </thead>
               <tbody>
-                {batch.data.documents.map((d) => (
+                {sortRows(batch.data.documents, sort, sortValue).map((d) => (
                   <DocumentRow
                     key={d.id}
                     doc={d}
@@ -248,6 +281,7 @@ export default function BatchUploadPage() {
                     onViewOriginal={viewOriginal}
                     onRetry={() => retry.mutate(d.id)}
                     retrying={retry.isPending && retry.variables === d.id}
+                    onPreview={() => setPreview(d)}
                   />
                 ))}
               </tbody>
@@ -303,9 +337,10 @@ interface RowProps {
   onViewOriginal: (batchId: string) => void;
   onRetry: () => void;
   retrying: boolean;
+  onPreview: () => void;
 }
 
-function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retrying }: RowProps) {
+function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retrying, onPreview }: RowProps) {
   const cls = doc.classification;
   return (
     <>
@@ -328,18 +363,18 @@ function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retry
           </span>
         </td>
         <td className="cell-muted">
-          {cls?.label_final
-            ? `${labelName(cls.label_final)}${cls.label_source === "human" ? " · set by you" : ` · ${percent(cls.confidence)}`}`
-            : cls?.label_model
-              ? `${labelName(cls.label_model)}? · ${percent(cls.confidence)}`
-              : "—"}
+          <span className="cell-stack">
+            {labelName(shownClass(cls))}
+            {cls?.label_source === "human" && <span className="meta">Set by you</span>}
+          </span>
         </td>
-        <td className="cell-muted">{new Date(doc.created_at).toLocaleString()}</td>
+        <td className="cell-muted">{percent(shownConfidence(cls))}</td>
+        <td className="cell-muted">{formatDateTime(doc.created_at)}</td>
         <td>
           {doc.has_image ? (
-            <a href={documentImageUrl(doc.id)} target="_blank" rel="noreferrer">
+            <button type="button" className="link-button" onClick={onPreview}>
               Open
-            </a>
+            </button>
           ) : (
             <span className="cell-muted">—</span>
           )}
@@ -347,7 +382,7 @@ function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retry
       </tr>
       {showAlert && doc.duplicate && (
         <tr className="data-table__alert">
-          <td colSpan={5}>
+          <td colSpan={6}>
             <DuplicateAlert
               filename={doc.filename}
               info={doc.duplicate}
