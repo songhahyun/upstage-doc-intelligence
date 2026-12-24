@@ -1,5 +1,7 @@
-import { Link, Route, Routes } from "react-router-dom";
+import { NavLink, Route, Routes } from "react-router-dom";
 
+import Logo from "./components/Logo";
+import ThemeSwitch from "./components/ThemeSwitch";
 import BatchReportPage from "./pages/BatchReportPage";
 import BatchUploadPage from "./pages/BatchUploadPage";
 import ClassificationReviewPage from "./pages/ClassificationReviewPage";
@@ -8,12 +10,18 @@ import ReviewQueuePage from "./pages/ReviewQueuePage";
 
 export default function App() {
   return (
-    <>
-      <nav>
-        <Link to="/">Upload</Link>
-        <Link to="/review">Review queue</Link>
+    <div className="shell">
+      <nav aria-label="Main" className="sidebar">
+        <Logo />
+        <NavLink to="/" end className="nav-link">
+          Upload
+        </NavLink>
+        <NavLink to="/review" className="nav-link">
+          Review queue
+        </NavLink>
+        <ThemeSwitch />
       </nav>
-      <main>
+      <main className="content">
         <Routes>
           <Route path="/" element={<BatchUploadPage />} />
           <Route path="/review" element={<ReviewQueuePage />} />
@@ -22,6 +30,6 @@ export default function App() {
           <Route path="/batches/:batchId/report" element={<BatchReportPage />} />
         </Routes>
       </main>
-    </>
+    </div>
   );
 }

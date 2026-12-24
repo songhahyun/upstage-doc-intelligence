@@ -46,3 +46,13 @@ TERMINAL_STATES = frozenset(
 
 def can_transition(current: DocumentStatus, target: DocumentStatus) -> bool:
     return target in ALLOWED_TRANSITIONS[current]
+
+
+class InvalidTransition(Exception):
+    pass
+
+
+def check_transition(current: str, target: DocumentStatus) -> None:
+    """Raise InvalidTransition unless `current -> target` is allowed."""
+    if not can_transition(DocumentStatus(current), target):
+        raise InvalidTransition(f"{current} -> {target} is not allowed")

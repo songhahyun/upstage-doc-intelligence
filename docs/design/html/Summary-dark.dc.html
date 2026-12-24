@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" style="color-scheme: dark">
+<head>
+<meta charset="utf-8">
+<title>Batch summary</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#6AA8FF}a:hover{color:#1957C2}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1180px; background: #17171C; font-family: Inter, system-ui, sans-serif; color: #ECEDF1">
+<nav aria-label="Main" style="flex: 1 1 200px; max-width: 240px; background: #202027; border-right: 1px solid #2C2C35; padding: 24px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 10px; padding: 4px 12px 24px">
+<div style="width: 30px; height: 30px; border-radius: 9px; background: #1B64DA; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"></circle><path d="M15 15l5.5 5.5"></path><path d="M6.8 9.6l2.6 2.6 7.8-7.8"></path></svg></div>
+<span style="font-size: 16px; font-weight: 800; letter-spacing: -0.02em">Doc Intelligence</span>
+</div>
+<a href="Main-dark.dc.html" style="padding: 11px 12px; border-radius: 10px; text-decoration: none; color: #6AA8FF; background: #1A2A47; font-size: 15px; font-weight: 700">Upload</a>
+<a href="Review-dark.dc.html" style="padding: 11px 12px; border-radius: 10px; text-decoration: none; color: #A9AEB9; font-size: 15px; font-weight: 600">Review queue</a>
+<a href="History-dark.dc.html" style="padding: 11px 12px; border-radius: 10px; text-decoration: none; color: #A9AEB9; font-size: 15px; font-weight: 600">History</a>
+<a href="Schemas-dark.dc.html" style="padding: 11px 12px; border-radius: 10px; text-decoration: none; color: #A9AEB9; font-size: 15px; font-weight: 600">Document types</a>
+
+<a href="Summary.dc.html" data-mode-toggle aria-label="Switch to light mode" style="margin-top: auto; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 12px; text-decoration: none; background: #2C2C35; color: #C9CCD4; font-size: 14px; font-weight: 600; box-sizing: border-box"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg><span style="flex: 1; white-space: nowrap">Light mode</span><span style="width: 34px; height: 20px; border-radius: 10px; background: #1B64DA; display: flex; justify-content: flex-end; align-items: center; padding: 2px; box-sizing: border-box"><span style="width: 16px; height: 16px; border-radius: 8px; background: #FFFFFF"></span></span></a>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; padding: 48px 56px; box-sizing: border-box">
+<div style="max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 15px; font-weight: 700; color: #3DD68C">Batch #B-0312 · Completed</span>
+<h1 style="margin: 0; font-size: 32px; font-weight: 800; letter-spacing: -0.03em">24 documents processed</h1>
+<p style="margin: 0; font-size: 16px; color: #A9AEB9">24 classified · 8 bank statements extracted · 2m 18s in total (5.8s per document)</p>
+</div>
+<div style="display: flex; gap: 10px">
+<button style="height: 48px; padding: 0 20px; border-radius: 14px; border: none; background: #202027; color: #C9CCD4; font: 700 15px Inter, sans-serif">Export CSV / JSON</button>
+<a href="Review-dark.dc.html" style="display: inline-flex; align-items: center; height: 48px; padding: 0 22px; border-radius: 14px; background: #1B64DA; color: #FFFFFF; text-decoration: none; font-size: 15px; font-weight: 700">Review 3 documents</a>
+</div>
+</div>
+<div role="tablist" aria-label="Summary stage" style="display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: #2C2C35; align-self: flex-start">
+<button role="tab" aria-selected="{{clsOn}}" onClick="{{showCls}}" style="height: 44px; padding: 0 20px; border-radius: 12px; border: none; background: {{clsBg}}; color: {{clsFg}}; font: 700 15px Inter, sans-serif">Classification · 24</button>
+<button role="tab" aria-selected="{{ieOn}}" onClick="{{showIe}}" style="height: 44px; padding: 0 20px; border-radius: 12px; border: none; background: {{ieBg}}; color: {{ieFg}}; font: 700 15px Inter, sans-serif">Information Extraction · 8</button>
+</div>
+<sc-if value="{{clsOn}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Classified</span><span style="font-size: 32px; font-weight: 800; color: #3DD68C">22</span><span style="font-size: 13px; color: #A9AEB9">92% of batch</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Needs review</span><span style="font-size: 32px; font-weight: 800; color: #FFC15A">1</span><span style="font-size: 13px; color: #A9AEB9">Low class confidence</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Failed</span><span style="font-size: 32px; font-weight: 800; color: #FF6B76">1</span><span style="font-size: 13px; color: #A9AEB9">Unreadable scan</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Classify time</span><span style="font-size: 32px; font-weight: 800">21s</span><span style="font-size: 13px; color: #A9AEB9">0.9s per document</span></div>
+</div>
+<section style="background: #202027; border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">Document classes</h2><span style="font-size: 13px; color: #A9AEB9">Avg. class confidence 96.4%</span></div>
+<sc-for list="{{classes}}" as="c" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 16px">
+<span style="width: 150px; font-size: 14px; font-weight: 600">{{c.name}}</span>
+<div style="flex: 1; height: 12px; border-radius: 6px; background: #17171C; overflow: hidden"><div style="width: {{c.w}}; height: 100%; border-radius: 6px; background: {{c.color}}"></div></div>
+<span style="width: 40px; text-align: right; font-size: 14px; font-weight: 700">{{c.n}}</span>
+<span style="width: 150px; font-size: 13px; font-weight: 600; color: {{c.noteColor}}">{{c.note}}</span>
+</div>
+</sc-for>
+</section>
+<section style="background: #202027; border-radius: 24px; padding: 8px 0">
+<h2 style="margin: 0; padding: 16px 24px; font-size: 17px; font-weight: 700">Needs your attention</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-top: 1px solid #17171C">
+<span style="font-size: 13px; font-weight: 700; color: #FFC15A; background: #3A2C12; padding: 6px 10px; border-radius: 8px; width: 96px; text-align: center">Review</span>
+<div style="flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 15px; font-weight: 600">scan_0042.tiff</span><span style="font-size: 13px; color: #A9AEB9">Bank statement 58% · Invoice 31% — pick a class to continue</span></div>
+<a href="Review-dark.dc.html" style="font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 8px">Set class</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-top: 1px solid #17171C">
+<span style="font-size: 13px; font-weight: 700; color: #FF6B76; background: #3D1A1F; padding: 6px 10px; border-radius: 8px; width: 96px; text-align: center">Failed</span>
+<div style="flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 15px; font-weight: 600">fax_scan_1201.pdf</span><span style="font-size: 13px; color: #A9AEB9">Page is blank or unreadable</span></div>
+<a href="Main-dark.dc.html" style="font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 8px">Re-upload</a>
+</div>
+</section>
+</div>
+</sc-if>
+<sc-if value="{{ieOn}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Extracted</span><span style="font-size: 32px; font-weight: 800; color: #3DD68C">6</span><span style="font-size: 13px; color: #A9AEB9">of 8 bank statements</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Needs review</span><span style="font-size: 32px; font-weight: 800; color: #FFC15A">2</span><span style="font-size: 13px; color: #A9AEB9">5 low-confidence fields</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">Field confidence</span><span style="font-size: 32px; font-weight: 800">93.1%</span><span style="font-size: 13px; color: #A9AEB9">83 of 88 fields ≥ 85%</span></div>
+<div style="background: #202027; border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 8px"><span style="font-size: 14px; font-weight: 600; color: #A9AEB9">IE time</span><span style="font-size: 32px; font-weight: 800">59s</span><span style="font-size: 13px; color: #A9AEB9">7.4s per document</span></div>
+</div>
+<section style="background: #202027; border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">Confidence by field</h2><span style="font-size: 13px; color: #A9AEB9">Review threshold 85%</span></div>
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="6">
+<div style="display: flex; align-items: center; gap: 16px">
+<span style="width: 150px; font-size: 14px; font-weight: 600">{{f.name}}</span>
+<div style="flex: 1; height: 12px; border-radius: 6px; background: #17171C; overflow: hidden"><div style="width: {{f.w}}; height: 100%; border-radius: 6px; background: {{f.color}}"></div></div>
+<span style="width: 56px; text-align: right; font-size: 14px; font-weight: 700">{{f.pct}}</span>
+<span style="width: 110px; font-size: 13px; font-weight: 600; color: {{f.noteColor}}">{{f.note}}</span>
+</div>
+</sc-for>
+</section>
+<section style="background: #202027; border-radius: 24px; padding: 8px 0">
+<h2 style="margin: 0; padding: 16px 24px; font-size: 17px; font-weight: 700">Needs your attention</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-top: 1px solid #17171C">
+<span style="font-size: 13px; font-weight: 700; color: #FFC15A; background: #3A2C12; padding: 6px 10px; border-radius: 8px; width: 96px; text-align: center">Review</span>
+<div style="flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 15px; font-weight: 600">kb-statement-q4.pdf</span><span style="font-size: 13px; color: #A9AEB9">Closing balance 64% · Statement period 78%</span></div>
+<a href="Review-dark.dc.html" style="font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 8px">Review</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; border-top: 1px solid #17171C">
+<span style="font-size: 13px; font-weight: 700; color: #FFC15A; background: #3A2C12; padding: 6px 10px; border-radius: 8px; width: 96px; text-align: center">Review</span>
+<div style="flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 15px; font-weight: 600">woori-statement-sep.pdf</span><span style="font-size: 13px; color: #A9AEB9">Balances don’t add up across 3 transactions</span></div>
+<a href="Review-dark.dc.html" style="font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 8px">Review</a>
+</div>
+</section>
+</div>
+</sc-if>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+renderVals() {
+const tab = (this.state && this.state.tab) || 'cls';
+const on = { bg: '#3A3A44', fg: '#ECEDF1' };
+const off = { bg: 'transparent', fg: '#A9AEB9' };
+const a = tab === 'cls' ? on : off;
+const b = tab === 'ie' ? on : off;
+const plain = { color: '#5A5F6B', noteColor: '#A9AEB9', note: 'Classify only' };
+const good = { color: '#03B26C', noteColor: '#3DD68C', note: 'Good' };
+const low = { color: '#FFB020', noteColor: '#FFC15A', note: 'Review' };
+return {
+clsOn: tab === 'cls', ieOn: tab === 'ie',
+clsBg: a.bg, clsFg: a.fg, ieBg: b.bg, ieFg: b.fg,
+showCls: () => this.setState({ tab: 'cls' }),
+showIe: () => this.setState({ tab: 'ie' }),
+classes: [
+{ name: 'Bank statement', n: 8, w: '100%', color: '#6AA8FF', noteColor: '#6AA8FF', note: '→ Information Extraction' },
+{ name: 'Invoice', n: 7, w: '88%', ...plain },
+{ name: 'Receipt', n: 5, w: '63%', ...plain },
+{ name: 'Contract', n: 2, w: '25%', ...plain },
+{ name: 'Uncertain', n: 1, w: '13%', color: '#FFB020', noteColor: '#FFC15A', note: 'Needs review' }
+],
+fields: [
+{ name: 'Account holder', pct: '99.1%', w: '99%', ...good },
+{ name: 'Bank name', pct: '98.7%', w: '99%', ...good },
+{ name: 'Statement period', pct: '91.4%', w: '91%', ...good },
+{ name: 'Opening balance', pct: '94.0%', w: '94%', ...good },
+{ name: 'Closing balance', pct: '82.3%', w: '82%', ...low },
+{ name: 'Transactions', pct: '86.9%', w: '87%', ...good }
+]
+};
+}
+}
+</script>
+</body>
+</html>

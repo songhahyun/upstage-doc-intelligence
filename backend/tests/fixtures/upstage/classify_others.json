@@ -1,0 +1,53 @@
+{
+  "_note": "Recorded Upstage Classify response (M0 probe, docs/api-notes.md §1); body only.",
+  "_status": 200,
+  "body": {
+    "id": "ac650343-9625-473b-9407-47a61f0e86c3",
+    "created": 1797826353,
+    "model": "document-classify-261113",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "content": "others",
+          "refusal": null,
+          "role": "assistant",
+          "annotations": [],
+          "audio": null,
+          "function_call": null,
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "additional_values",
+                "arguments": {
+                  "document_type": {
+                    "_value": "others",
+                    "confidence_score": 0.95,
+                    "confidence": "high"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "completion_tokens": 60,
+      "prompt_tokens": 814,
+      "total_tokens": 874,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": 0,
+        "audio_tokens": 0,
+        "reasoning_tokens": 0,
+        "rejected_prediction_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": 0,
+        "cached_tokens": 0
+      }
+    }
+  }
+}
