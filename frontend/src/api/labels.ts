@@ -32,7 +32,7 @@ export function reasonText(reason: string): string {
 }
 
 export function percent(confidence: number | null | undefined): string {
-  return confidence == null ? "—" : `${Math.round(confidence * 100)}%`;
+  return confidence == null ? "—" : `${(confidence * 100).toFixed(1)}%`; // e.g. 99.2%
 }
 
 // Dates are always shown in English, whatever the browser locale (e.g. "Dec 24, 2026, 10:03:10 AM").
