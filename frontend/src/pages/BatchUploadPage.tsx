@@ -365,7 +365,15 @@ function DocumentRow({ doc, showAlert, onDismiss, onViewOriginal, onRetry, retry
         <td className="cell-muted">
           <span className="cell-stack">
             {labelName(shownClass(cls))}
-            {cls?.label_source === "human" && <span className="meta">Set by you</span>}
+            {cls?.label_source === "human" && (
+              <>
+                <span className="meta">Set by you</span>
+                <span className="meta">
+                  Model said: {cls.label_model ? labelName(cls.label_model) : "no label"}
+                  {cls.confidence != null && ` · ${percent(cls.confidence)}`}
+                </span>
+              </>
+            )}
           </span>
         </td>
         <td className="cell-muted">{percent(shownConfidence(cls))}</td>
