@@ -93,16 +93,12 @@ export default function BatchUploadPage() {
   });
 
   const upload = useMutation({
-    mutationFn: async () => {
-      const id = batchId ?? (await createBatch(name.trim() || undefined)).id;
-      try {
-        return await uploadDocuments(id, files);
-      } finally {
-        if (id !== batchId) setParams({ batch: id });
-      }
-    },
+    // A new batch is created together with its files, so a rejected upload leaves no batch.
+    mutationFn: () =>
+      batchId ? uploadDocuments(batchId, files) : createBatch(files, name.trim() || undefined),
     onMutate: () => setRejection(null),
     onSuccess: (res) => {
+      if (res.batch_id !== batchId) setParams({ batch: res.batch_id });
       setFiles([]);
       setInputKey((k) => k + 1);
       setToasts((prev) => [...prev, ...res.documents.filter((d) => d.duplicate)]);

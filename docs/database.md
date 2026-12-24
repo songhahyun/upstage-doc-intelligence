@@ -44,7 +44,7 @@ erDiagram
 
 ### `batches`
 
-One upload session.
+One upload session. A batch is created only together with accepted files (`POST /api/batches`), so every batch has at least one document; a batch of file duplicates only still counts.
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|

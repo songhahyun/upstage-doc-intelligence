@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 DuplicateKind = Literal["file", "content_full", "content_partial"]
 
@@ -48,10 +48,6 @@ class UploadErrorResponse(BaseModel):
 
     message: str
     errors: list[FileErrorOut]
-
-
-class BatchCreate(BaseModel):
-    name: str | None = Field(default=None, max_length=200)
 
 
 class BatchOut(BaseModel):

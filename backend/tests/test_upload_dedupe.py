@@ -1,6 +1,7 @@
 """F1 file-level duplicate detection and batch upload (milestone M1)."""
 from __future__ import annotations
 
+import os
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -10,17 +11,28 @@ from docflow.storage.models import ApiCall, Batch, Document
 from tests.conftest import jpeg, png
 
 
-def new_batch(client, name: str | None = None) -> str:
-    res = client.post("/api/batches", json={"name": name} if name else None)
+def multipart(files: tuple[tuple[str, bytes], ...]):
+    return [("files", (name, data, "application/octet-stream")) for name, data in files]
+
+
+def upload(client, batch_id: str | None, *files: tuple[str, bytes], name: str | None = None):
+    """Add files to a batch, or create a batch with them when `batch_id` is None."""
+    if batch_id is None:
+        data = {"name": name} if name is not None else None
+        return client.post("/api/batches", data=data, files=multipart(files))
+    return client.post(f"/api/batches/{batch_id}/documents", files=multipart(files))
+
+
+def new_batch(client, *files: tuple[str, bytes]) -> str:
+    """Create a batch with `files` (a batch always starts with files)."""
+    res = upload(client, None, *(files or (("seed.png", png("seed")),)))
     assert res.status_code == 201, res.text
-    return res.json()["id"]
+    return res.json()["batch_id"]
 
 
-def upload(client, batch_id: str, *files: tuple[str, bytes]):
-    return client.post(
-        f"/api/batches/{batch_id}/documents",
-        files=[("files", (name, data, "application/octet-stream")) for name, data in files],
-    )
+def batch_count(app) -> int:
+    with app.state.session_factory() as session:
+        return session.query(Batch).count()
 
 
 def db(app):
@@ -31,14 +43,53 @@ def db(app):
 
 
 def test_create_batch_with_and_without_name(client):
-    res = client.post("/api/batches", json={"name": "December"})
-    assert res.status_code == 201
-    assert res.json()["id"].startswith("b_")
-    assert res.json()["name"] == "December"
+    res = upload(client, None, ("a.png", png("a")), name="  December ")
+    assert res.status_code == 201, res.text
+    batch_id = res.json()["batch_id"]
+    assert batch_id.startswith("b_")
+    detail = client.get(f"/api/batches/{batch_id}").json()
+    assert detail["name"] == "December"
+    assert [d["filename"] for d in detail["documents"]] == ["a.png"]
 
-    res = client.post("/api/batches")
+    for name in (None, "", "   "):
+        res = upload(client, None, ("b.png", png(f"b{name!r}")), name=name)
+        assert res.status_code == 201
+        assert client.get(f"/api/batches/{res.json()['batch_id']}").json()["name"] is None
+
+
+def test_batch_name_over_200_characters_is_rejected(client, app):
+    assert upload(client, None, ("a.png", png("a")), name="x" * 201).status_code == 422
+    assert batch_count(app) == 0
+
+
+def test_creating_a_batch_requires_files(client, app):
+    assert client.post("/api/batches", data={"name": "empty"}).status_code == 422
+    assert batch_count(app) == 0
+
+
+def test_rejected_first_upload_creates_no_batch(client, app, settings):
+    res = upload(client, None, ("ok.png", png("ok")), ("bad.gif", b"GIF89a"), name="Dec")
+    assert res.status_code == 422
+    assert [e["code"] for e in res.json()["errors"]] == ["unsupported_type"]
+    assert batch_count(app) == 0
+
+    too_many = [(f"{i}.png", png(str(i))) for i in range(6)]  # limit is 5 in the test settings
+    assert upload(client, None, *too_many).status_code == 422
+    assert batch_count(app) == 0
+    import os
+
+    assert not os.path.exists(settings.blob_dir) or not any(os.scandir(settings.blob_dir))
+
+
+def test_batch_of_duplicates_only_is_created(client, app):
+    first = new_batch(client, ("a.png", png("a")))
+    res = upload(client, None, ("a_copy.png", png("a")))
     assert res.status_code == 201
-    assert res.json()["name"] is None
+    second = res.json()["batch_id"]
+    assert second != first
+    [dup] = client.get(f"/api/batches/{second}").json()["documents"]
+    assert dup["status"] == S.DUPLICATE_FILE
+    assert batch_count(app) == 2
 
 
 def test_unknown_batch_is_404(client):
@@ -79,11 +130,10 @@ def test_filename_keeps_only_the_base_name():
 
 
 def test_same_file_in_another_batch_is_a_file_duplicate(client):
-    first_batch = new_batch(client)
-    original = upload(client, first_batch, ("stmt_a.png", png("a"))).json()["documents"][0]
+    first = upload(client, None, ("stmt_a.png", png("a"))).json()
+    first_batch, original = first["batch_id"], first["documents"][0]
 
-    second_batch = new_batch(client)
-    res = upload(client, second_batch, ("stmt_a_copy.png", png("a")))
+    res = upload(client, None, ("stmt_a_copy.png", png("a")))
     assert res.status_code == 201
     dup = res.json()["documents"][0]
     assert dup["status"] == S.DUPLICATE_FILE
@@ -155,11 +205,10 @@ def test_cost_saved_is_the_originals_recorded_cost(client, app):
 
 
 def test_file_duplicate_makes_no_external_http_call(client, upstage):
-    batch = new_batch(client)
-    upload(client, batch, ("a.png", png("a")))  # the original is classified (M2)
+    batch = new_batch(client, ("a.png", png("a")))  # the original is classified (M2)
     assert upstage.calls.call_count == 1
     upload(client, batch, ("a.png", png("a")))
-    upload(client, new_batch(client), ("a_copy.png", png("a")))
+    upload(client, None, ("a_copy.png", png("a")))
     assert upstage.calls.call_count == 1
 
 
@@ -219,20 +268,20 @@ def test_rejects_content_that_is_not_an_image(client):
     assert_rejected(upload(client, batch, ("empty.png", b"")), "empty")
 
 
-def test_one_bad_file_rejects_the_whole_request(client, settings):
+def test_one_bad_file_rejects_the_whole_request(client, app, settings):
     batch = new_batch(client)
+    images_before = set(os.listdir(os.path.join(settings.blob_dir, "images")))
     res = upload(client, batch, ("ok.png", png("ok")), ("bad.gif", b"GIF89a"))
     assert_rejected(res, "unsupported_type")
-    assert client.get(f"/api/batches/{batch}").json()["documents"] == []
-    blob_root = settings.blob_dir
-    import os
-
-    assert not os.path.exists(blob_root) or not any(os.scandir(blob_root))
+    assert [d["filename"] for d in client.get(f"/api/batches/{batch}").json()["documents"]] == [
+        "seed.png"
+    ]
+    assert set(os.listdir(os.path.join(settings.blob_dir, "images"))) == images_before
 
 
 def test_batch_file_limit(client):
-    batch = new_batch(client)  # limit is 5 in the test settings
-    assert upload(client, batch, *[(f"{i}.png", png(str(i))) for i in range(3)]).status_code == 201
+    # Limit is 5 in the test settings.
+    batch = new_batch(client, *[(f"{i}.png", png(str(i))) for i in range(3)])
     res = upload(client, batch, *[(f"x{i}.png", png(f"x{i}")) for i in range(3)])
     assert res.status_code == 422
     assert "at most 5" in res.json()["message"]
@@ -242,8 +291,7 @@ def test_batch_file_limit(client):
 
 
 def test_batch_detail_counts_statuses(client):
-    batch = new_batch(client)
-    upload(client, batch, ("a.png", png("a")), ("b.png", png("b")), ("a2.png", png("a")))
+    batch = new_batch(client, ("a.png", png("a")), ("b.png", png("b")), ("a2.png", png("a")))
     detail = client.get(f"/api/batches/{batch}").json()
     # The two originals were classified as receipts (default mock) after the upload.
     assert detail["status_counts"] == {S.DONE_UNSUPPORTED: 2, S.DUPLICATE_FILE: 1}

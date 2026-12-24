@@ -133,7 +133,7 @@ PII rule: **raw owner name and raw account number never reach the database or lo
 
 **Behavior.**
 
-1. `POST /api/batches` creates a batch; `POST /api/batches/{id}/documents` accepts multiple files (`png`, `jpg`, `jpeg`; max 10 MB each; max 50 files per batch).
+1. `POST /api/batches` creates a batch together with its first files (multipart: `files`, optional `name`); `POST /api/batches/{id}/documents` adds more files to it. Files: `png`, `jpg`, `jpeg`; max 10 MB each; max 50 per batch. If any file is rejected, nothing is stored, and a new batch is not created either, so no batch exists without documents. A batch whose files are all file duplicates is still created: the duplicate documents belong to it.
 2. **Level 1 — file duplicate (before any API call).** Compute `file_sha256`. If a document with the same hash exists in a non-failed state (anything except `FAILED`, `DUPLICATE_FILE`, `DISCARDED_DUPLICATE`), create the new document as `DUPLICATE_FILE` with `duplicate_of_document_id` set. No Upstage call is made. The saved cost is the matched document's recorded `est_cost_usd` total and is reported in F9.
 3. **Level 2 — content duplicate (different image, same statement).**
    - *Preliminary check* after extraction: compute the `account_key` and transaction fingerprints from the extracted values and compare with stored transactions. Result is advisory (the account number may still be corrected in review).
@@ -394,8 +394,8 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | liveness |
-| POST | `/api/batches` | create batch |
-| POST | `/api/batches/{id}/documents` | upload files (F1) |
+| POST | `/api/batches` | create a batch with its first files (F1) |
+| POST | `/api/batches/{id}/documents` | add files to a batch (F1) |
 | GET | `/api/batches/{id}` | batch status and counters |
 | GET | `/api/documents/{id}` | document detail incl. `duplicate` info |
 | GET | `/api/documents/{id}/image` | image (until TTL) |

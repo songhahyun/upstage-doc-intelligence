@@ -1,5 +1,4 @@
 import type {
-  Batch,
   BatchDetail,
   ClassificationDecisionResult,
   ClassificationLabel,
@@ -43,20 +42,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function createBatch(name?: string): Promise<Batch> {
-  return api<Batch>("/batches", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: name || null }),
-  });
-}
-
-export function uploadDocuments(batchId: string, files: File[]): Promise<UploadResponse> {
+function filesForm(files: File[]): FormData {
   const form = new FormData();
   for (const file of files) form.append("files", file, file.name);
+  return form;
+}
+
+/** Create a batch with its first files. A rejected upload creates no batch. */
+export function createBatch(files: File[], name?: string): Promise<UploadResponse> {
+  const form = filesForm(files);
+  if (name) form.append("name", name);
+  return api<UploadResponse>("/batches", { method: "POST", body: form });
+}
+
+/** Add files to an existing batch. */
+export function uploadDocuments(batchId: string, files: File[]): Promise<UploadResponse> {
   return api<UploadResponse>(`/batches/${encodeURIComponent(batchId)}/documents`, {
     method: "POST",
-    body: form,
+    body: filesForm(files),
   });
 }
 

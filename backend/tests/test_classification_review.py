@@ -31,10 +31,8 @@ def classify_returns(upstage, response: httpx.Response) -> None:
 
 
 def upload_one(client, name: str = "a.png", data: bytes | None = None) -> dict:
-    batch = client.post("/api/batches").json()["id"]
     res = client.post(
-        f"/api/batches/{batch}/documents",
-        files=[("files", (name, data or png(name), "application/octet-stream"))],
+        "/api/batches", files=[("files", (name, data or png(name), "application/octet-stream"))]
     )
     assert res.status_code == 201, res.text
     doc = res.json()["documents"][0]
@@ -317,13 +315,13 @@ def test_unexpected_error_does_not_leave_the_document_running(client, app, monke
 
 
 def test_every_new_file_in_a_batch_is_classified_once(client, upstage):
-    batch = client.post("/api/batches").json()["id"]
     files = [png(f"f{i}") for i in range(5)]
     res = client.post(
-        f"/api/batches/{batch}/documents",
+        "/api/batches",
         files=[("files", (f"f{i}.png", d, "application/octet-stream")) for i, d in enumerate(files)],
     )
     assert res.status_code == 201
+    batch = res.json()["batch_id"]
     assert upstage.routes["classify"].call_count == 5
     counts = client.get(f"/api/batches/{batch}").json()["status_counts"]
     assert counts == {S.DONE_UNSUPPORTED: 5}
