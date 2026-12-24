@@ -257,22 +257,35 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 
 **Goal.** Decide automatically whether an extraction can be accepted, using signals that do not all come from the same model.
 
-**Rule.** A field or transaction cell `needs_review` if any of:
+**Rules.** A field or transaction cell `needs_review` if any rule below fires. A **required** rule runs on every extraction. A **conditional** rule runs only when the values it needs exist; otherwise it is skipped, and a skipped rule never sends anything to review.
 
-1. `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
-2. matched OCR word confidence `< τ_ocr`
-3. **grounding mismatch** — the extracted value does not match the OCR text inside its bounding box (after normalization)
-4. format validation failure (account number format, amount parseable and non-negative, valid date, non-empty name). A masked account number (runs of `•`, `*` or `X`) counts as missing, so it is reviewed and never becomes an account key.
-5. required field missing (`owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked)
-6. **running-balance mismatch** — for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+| # | Rule | Type | Runs when |
+|---|---|---|---|
+| 1 | IE confidence | Required | always |
+| 2 | OCR confidence | Conditional | the value is not empty and OCR words are found at its location |
+| 3 | Grounding | Conditional | the value is not empty and was read from the page (not a carried-down date or an inferred `row_type`) |
+| 4 | Format | Conditional | the value is not empty |
+| 5 | Required fields | Required | always |
+| 6 | Running balance | Conditional | consecutive rows both have a balance; the closing check needs the statement `balance` and a last-row balance |
+| 7 | Deposit total | Conditional | `deposit_amount` is present and readable as an amount |
+| 8 | Row structure | Required | always, on every row of `transactions[]` |
+
+1. **IE confidence:** `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
+2. **OCR confidence:** the lowest matched OCR word confidence is `< τ_ocr`.
+3. **Grounding mismatch:** the extracted value does not match the OCR text inside its bounding box (after normalization). A non-empty value with no location, or with no OCR words at its location, cannot be checked and is reviewed.
+4. **Format validation failure:** account number format, amount parseable and non-negative (a balance may be negative), valid date, non-empty name. A masked account number (runs of `•`, `*` or `X`) counts as missing, so it is reviewed and never becomes an account key.
+5. **Required field missing:** `owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked.
+6. **Running-balance mismatch:** for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+7. **Deposit-total mismatch:** `deposit_amount` must equal the sum of `credit` over the `transaction` rows (tolerance 0.01); a mismatch flags `deposit_amount`. A total above 0 with no extracted credit is also a mismatch, because the credits were probably missed. When `deposit_amount` is empty the rule is skipped, and the field is never filled with the computed sum. Rule 6 does not use `deposit_amount`, so it cannot catch a wrong total.
+8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row after the `closing` row.
 
 A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
 
 **Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.90`.
 
-**Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format checks, `reconcile_running_balance`), `pipeline/steps/gate.py`.
+**Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format and row checks, `reconcile_running_balance`, `check_deposit_total`), `pipeline/steps/gate.py`.
 
-**Acceptance criteria.** Each rule has a unit test; the gate returns reasons per field; reconciliation handles both orderings and missing balances.
+**Acceptance criteria.** Each rule has a unit test; the gate returns reasons per field; reconciliation handles both orderings and missing balances; conditional rules are tested both when they run and when they are skipped.
 
 **Depends on.** F3. **Used by.** F5, F9.
 
