@@ -1,18 +1,19 @@
 """Per-document pipeline runner with batch fan-out (bounded concurrency).
 
-Feature: F2 and F5 classification review (M2); extraction (F3/F4) plugs into
-`start_extraction` in M3.
+Feature: F2 and F5 classification review (M2); F3/F4 extraction and gate (M3).
 
 Each document is claimed with a conditional status update before work starts, so a
 document is processed by one worker only, and a review decision resumes it exactly once.
 
 TODO:
-- Resume documents left in UPLOADED/CLASSIFYING after a restart
+- Resume documents left in UPLOADED/CLASSIFYING/EXTRACTING after a restart
 - Record processing_events per stage (M6)
 """
 from __future__ import annotations
 
 import logging
+import threading
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -21,6 +22,8 @@ from docflow.domain.classification_policy import final_action
 from docflow.domain.enums import LabelSource, ReviewStatus, ReviewType
 from docflow.pipeline.states import DocumentStatus as S
 from docflow.pipeline.steps import classify as classify_step
+from docflow.pipeline.steps import extract as extract_step
+from docflow.pipeline.steps import gate as gate_step
 from docflow.storage.blob_store import BlobStore
 from docflow.storage.models import Document, ReviewTask
 from docflow.storage.repositories import documents_repo, review_repo
@@ -28,7 +31,7 @@ from docflow.storage.repositories import documents_repo, review_repo
 log = logging.getLogger(__name__)
 
 # Where a manual retry resumes a FAILED document.
-RETRY_TARGETS = {classify_step.STAGE: S.CLASSIFYING, "extract": S.EXTRACTING}
+RETRY_TARGETS = {classify_step.STAGE: S.CLASSIFYING, extract_step.STAGE: S.EXTRACTING}
 
 
 class NotFound(Exception):
@@ -45,20 +48,29 @@ class Pipeline:
         session_factory: sessionmaker[Session],
         blobs: BlobStore,
         classifier: classify_step.Classifier,
+        ocr_reader: extract_step.OcrReader,
+        extractor: extract_step.Extractor,
         *,
         tau_cls: float,
+        tau_ocr: float,
         max_concurrency: int,
     ) -> None:
         self.session_factory = session_factory
         self.blobs = blobs
         self.classifier = classifier
+        self.ocr_reader = ocr_reader
+        self.extractor = extractor
         self.tau_cls = tau_cls
+        self.tau_ocr = tau_ocr
         self.max_concurrency = max(1, max_concurrency)
+        # One slot per running document, shared by uploads, review decisions and retries.
+        # Held for one step at a time: never call start_extraction while holding a slot.
+        self._slots = threading.BoundedSemaphore(self.max_concurrency)
 
     # --- running documents ---------------------------------------------------
 
     def process_documents(self, document_ids: list[str]) -> None:
-        """Run newly uploaded documents, at most `max_concurrency` at a time."""
+        """Run newly uploaded documents. `_slots` bounds the total over all uploads."""
         if len(document_ids) <= 1 or self.max_concurrency == 1:
             for document_id in document_ids:
                 self.process_document(document_id)
@@ -77,7 +89,7 @@ class Pipeline:
     def classify_document(self, document_id: str) -> None:
         """Classify a document already in CLASSIFYING, then continue if it is final."""
         try:
-            with self.session_factory() as session:
+            with self._slots, self.session_factory() as session:
                 doc = session.get(Document, document_id)
                 if doc is None or doc.status != S.CLASSIFYING:
                     return
@@ -93,12 +105,37 @@ class Pipeline:
             self.start_extraction(document_id)
 
     def start_extraction(self, document_id: str) -> None:
-        """Run OCR, IE and the gate for a document in EXTRACTING. Arrives in M3 (F3/F4).
+        """Run OCR, IE and the gate for a document in EXTRACTING.
 
-        Until then the document stays EXTRACTING. Called exactly once per document that
-        reaches EXTRACTING, whether the label came from the model or a reviewer.
+        Called exactly once per document that reaches EXTRACTING, whether the label came
+        from the model or a reviewer.
         """
-        log.info("extraction for %s is not implemented yet (M3)", document_id)
+        try:
+            with self._slots, self.session_factory() as session:
+                doc = session.get(Document, document_id)
+                if doc is None or doc.status != S.EXTRACTING:
+                    return
+                extraction = extract_step.run(
+                    session,
+                    doc,
+                    ocr_reader=self.ocr_reader,
+                    extractor=self.extractor,
+                    blobs=self.blobs,
+                )
+                # Keep the api_calls rows of paid calls even if the gate crashes.
+                session.commit()
+                if extraction is not None:
+                    gate_step.run(session, doc, extraction, tau_ocr=self.tau_ocr)
+                    session.commit()
+        except Exception as exc:  # noqa: BLE001 - reported below without its message
+            # Exception messages may quote extracted values, so only the type is logged.
+            log.error(
+                "extraction crashed for %s: %s\n%s",
+                document_id,
+                type(exc).__name__,
+                "".join(traceback.format_tb(exc.__traceback__)),
+            )
+            self._mark_crashed(document_id, S.EXTRACTING, extract_step.STAGE)
 
     def _mark_crashed(self, document_id: str, running: S, stage: str) -> None:
         """An unexpected error must not leave a document stuck in a running state."""

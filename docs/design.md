@@ -81,7 +81,7 @@ Users upload a batch of document images. The system must:
 | Backend | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0 |
 | HTTP client | httpx (async), retry/backoff wrapper |
 | DB | SQLite by default; Postgres-compatible schema |
-| Concurrency | asyncio tasks per document, bounded by `MAX_CONCURRENCY` semaphore; state persisted in DB so a restart can resume |
+| Concurrency | a thread per document, bounded by one `MAX_CONCURRENCY` semaphore for the whole server process (uploads, review decisions and retries share it); state persisted in DB so a restart can resume |
 | Frontend | React + TypeScript + Vite, React Router, TanStack Query, Recharts |
 | Tests | pytest, respx (HTTP mocking), TypeScript typecheck |
 | Config | `pydantic-settings` + `.env`; rate card in `config/pricing.yaml` |
@@ -210,7 +210,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 - Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
 - Final label `bank_statement` → continue to F3; any other label → `DONE_UNSUPPORTED` (tagged, no OCR/IE call, which saves cost).
 - A human-assigned label sets `cls_label_source = human` and resumes the pipeline. Besides the four labels, the reviewer can pick `others` ("none of these") for an image that is not one of the four types; it ends in `DONE_UNSUPPORTED`.
-- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time. A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
+- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time over all uploads. Calls are spaced to 1.5 per second (the API allows 100 per minute). A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
 - HTTP 429, 5xx, timeouts and network errors are retried (`UPSTAGE_MAX_ATTEMPTS`, exponential backoff from `UPSTAGE_RETRY_BACKOFF_SECONDS`); other 4xx fail at once. A failure sets `FAILED` with `failed_stage = classify` and an `error_code` (`classify_http_<status>`, `classify_timeout`, `classify_network_error`, `classify_bad_response`, `missing_api_key`, `image_missing`, `internal_error`); `POST /api/documents/{id}/retry` classifies it again.
 
 **Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
@@ -240,10 +240,11 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 
 **Behavior.**
 
-1. Call Upstage OCR → words with text, confidence, bounding box.
+1. Call Upstage OCR → words with text, confidence, bounding box. OCR runs first because it is the cheaper call: if it fails, no extraction is paid for. Calls are spaced to the API limits (OCR 3 per second, IE 1 per second).
 2. Call Upstage Information Extract (model `information-extract`, `mode: standard`) with the schema and `extra_body={"location": true, "location_granularity": "word", "confidence": true}`. Locations and confidence come back in `tool_calls[0].function.arguments` (a JSON string) mirroring the schema, **one entry per field and per transaction cell**: `_value`, `confidence` (`high` / `low`), `page` (1-based) and `word_coordinates` (one 4-point box per word, 0–1 relative to the page). Unprinted values have no word boxes. See [api-notes.md §2](api-notes.md#2-information-extract).
 3. Build a normalized `ExtractionResult`: for every field/cell, `value`, `ie_confidence`, word bounding boxes. OCR boxes are in pixels, so a coordinate adapter divides them by the page width and height (OCR `pages[].id` is 0-based) before they are compared with IE boxes.
-4. Store raw result in the blob store; store masked/non-PII values and confidences in `extracted_fields`.
+4. Store the raw OCR and IE responses in the blob store (`extractions/<document_id>.json`); store masked/non-PII values and confidences in `extracted_fields`.
+5. A failed call sets `FAILED` with `failed_stage = extract` and an `error_code` (`ocr_…` or `extract_…` followed by `http_<status>`, `timeout`, `network_error` or `bad_response`; or `missing_api_key`, `image_missing`, `internal_error`). A retry runs both calls again.
 
 **Interfaces.** `clients/upstage_ocr.py`, `clients/upstage_extract.py`, `pipeline/steps/extract.py`.
 
@@ -279,7 +280,7 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 7. **Deposit-total mismatch:** `deposit_amount` must equal the sum of `credit` over the `transaction` rows (tolerance 0.01); a mismatch flags `deposit_amount`. A total above 0 with no extracted credit is also a mismatch, because the credits were probably missed. When `deposit_amount` is empty the rule is skipped, and the field is never filled with the computed sum. Rule 6 does not use `deposit_amount`, so it cannot catch a wrong total.
 8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row after the `closing` row.
 
-A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
+A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons: one code per rule (`GateFlag` in `domain/enums.py`), and each flagged value keeps its own codes in `extracted_fields`.
 
 **Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.90`.
 
@@ -427,10 +428,11 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
 | `UPSTAGE_TIMEOUT_SECONDS`, `UPSTAGE_MAX_ATTEMPTS`, `UPSTAGE_RETRY_BACKOFF_SECONDS` | per-request timeout and retry policy |
 | `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
+| `UPSTAGE_CLASSIFY_RPS`, `UPSTAGE_OCR_RPS`, `UPSTAGE_EXTRACT_RPS`, `UPSTAGE_EXTRACT_TIMEOUT_SECONDS` | API rate limits (0 turns one off) and the longer IE timeout |
 | `TAU_CLS`, `TAU_OCR` | thresholds (IE confidence is `high` / `low`, so there is no `TAU_IE`) |
 | `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |
 | `DATABASE_URL`, `BLOB_DIR`, `BLOB_TTL_HOURS` | storage |
-| `MAX_CONCURRENCY` | parallel documents |
+| `MAX_CONCURRENCY` | documents processed at once, per server process; run a single process, since each one has its own limits |
 | `PRICING_PATH` | rate card |
 
 ### 5.3 Error handling

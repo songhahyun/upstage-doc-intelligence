@@ -21,6 +21,7 @@ def record_attempt(
         batch_id=batch_id,
         provider=attempt.provider,
         endpoint=attempt.endpoint,
+        mode=attempt.mode,
         attempt=attempt.attempt,
         status=attempt.status,
         http_status=attempt.http_status,

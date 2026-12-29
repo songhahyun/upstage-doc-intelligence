@@ -16,6 +16,8 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 
+from docflow.domain.partial_date import PartialDate
+
 _AMOUNT_CHARS = re.compile(r"[^0-9.,]")
 _NUMBER = re.compile(r"\d(?:[\d.,]*\d)?")
 _WORD = re.compile(r"[A-Za-z]{4,}")  # currency codes and CR/DR are shorter
@@ -74,6 +76,11 @@ def normalize_amount(value: object) -> str | None:
     except InvalidOperation:
         return None
     return format(-amount if negative else amount, "f")
+
+
+def parse_amount(value: object) -> Decimal | None:
+    text = normalize_amount(value)
+    return Decimal(text) if text is not None else None
 
 
 def is_empty_amount(value: object) -> bool:
@@ -137,6 +144,15 @@ def normalize_date(value: object, *, dayfirst: bool = True) -> str | None:
     if month is None:
         return None
     return _iso(_year(year) if year else None, month, day)
+
+
+def parse_date(value: object) -> PartialDate | None:
+    """The printed date, or None when unreadable or not in the calendar ("31 Feb")."""
+    text = normalize_date(value)
+    try:
+        return PartialDate.parse(text) if text else None
+    except ValueError:
+        return None
 
 
 def normalize_text(value: object) -> str | None:

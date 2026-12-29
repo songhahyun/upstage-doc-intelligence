@@ -38,3 +38,22 @@ class ReviewReason(StrEnum):
 class LabelSource(StrEnum):
     MODEL = "model"
     HUMAN = "human"
+
+
+class GateFlag(StrEnum):
+    """Why an extracted value needs review: one code per F4 rule (two for grounding)."""
+
+    IE_LOW_CONFIDENCE = "ie_low_confidence"  # rule 1
+    OCR_LOW_CONFIDENCE = "ocr_low_confidence"  # rule 2
+    GROUNDING_MISMATCH = "grounding_mismatch"  # rule 3
+    NOT_GROUNDED = "not_grounded"  # rule 3: no location, or no OCR words there
+    INVALID_FORMAT = "invalid_format"  # rule 4
+    REQUIRED_MISSING = "required_missing"  # rule 5
+    BALANCE_MISMATCH = "balance_mismatch"  # rule 6
+    DEPOSIT_TOTAL_MISMATCH = "deposit_total_mismatch"  # rule 7
+    ROW_STRUCTURE = "row_structure"  # rule 8
+
+
+class FieldScope(StrEnum):
+    DOCUMENT = "document"
+    TRANSACTION_CELL = "transaction_cell"

@@ -18,7 +18,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from decimal import Decimal
 
-from docflow.domain.bank_statement import infer_row_type
+from docflow.domain.bank_statement import Transaction, infer_row_type
+from docflow.domain.parsing import parse_amount, parse_date
 
 
 def _is_blank(value: object) -> bool:
@@ -48,3 +49,18 @@ def prepare_rows(
                 last_date = new["date"]
         out.append(new)
     return out
+
+
+def to_transactions(rows: list[dict]) -> list[Transaction]:
+    """Typed rows for the arithmetic checks; unreadable values become None (rule 4 flags them)."""
+    return [
+        Transaction(
+            date=parse_date(row.get("date")),
+            description=str(row.get("description") or ""),
+            debit=parse_amount(row.get("debit")),
+            credit=parse_amount(row.get("credit")),
+            balance=parse_amount(row.get("balance")),
+            row_type=row.get("row_type") or "transaction",
+        )
+        for row in rows
+    ]

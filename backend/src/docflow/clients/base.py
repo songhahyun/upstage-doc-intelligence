@@ -4,10 +4,11 @@ Feature: F8 (see docs/design.md)
 
 Retries 429, 5xx, timeouts and network errors (up to `max_attempts`); other 4xx are not
 retried. Every attempt is reported through `on_attempt` so the caller can write one
-`api_calls` row per attempt.
+`api_calls` row per attempt. A `RateLimiter` spaces the attempts of one endpoint.
 """
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ class CallAttempt:
     input_tokens: int | None = None
     output_tokens: int | None = None
     error: str | None = None
+    mode: str | None = None  # API mode, where the endpoint has one
 
 
 OnAttempt = Callable[[CallAttempt], None]
@@ -43,6 +45,33 @@ class UpstageCallError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class RateLimiter:
+    """Spaces calls at least 1/`per_second` apart, across threads. 0 means no limit."""
+
+    def __init__(
+        self,
+        per_second: float,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.interval = 1.0 / per_second if per_second > 0 else 0.0
+        self.sleep = sleep
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._next = 0.0
+
+    def wait(self) -> None:
+        if not self.interval:
+            return
+        with self._lock:  # reserve a slot, then sleep outside the lock
+            now = self.clock()
+            start = max(now, self._next)
+            self._next = start + self.interval
+        if start > now:
+            self.sleep(start - now)
 
 
 class UpstageHttp:
@@ -86,6 +115,57 @@ class UpstageHttp:
         on_attempt: OnAttempt,
         is_ok: Callable[[httpx.Response], bool] = lambda r: r.is_success,
         pages_billed: int | None = None,
+        mode: str | None = None,
+        limiter: RateLimiter | None = None,
+        timeout_seconds: float | None = None,
+    ) -> httpx.Response:
+        """POST a JSON body; see `_post`."""
+        return self._post(
+            path,
+            {"json": body},
+            endpoint=endpoint,
+            on_attempt=on_attempt,
+            is_ok=is_ok,
+            pages_billed=lambda _r: pages_billed,
+            mode=mode,
+            limiter=limiter,
+            timeout_seconds=timeout_seconds,
+        )
+
+    def post_file(
+        self,
+        path: str,
+        data: dict[str, str],
+        files: dict[str, tuple[str, bytes]],
+        *,
+        endpoint: str,
+        on_attempt: OnAttempt,
+        pages_billed: Callable[[httpx.Response], int | None],
+        limiter: RateLimiter | None = None,
+    ) -> httpx.Response:
+        """POST multipart/form-data; see `_post`."""
+        return self._post(
+            path,
+            {"data": data, "files": files},
+            endpoint=endpoint,
+            on_attempt=on_attempt,
+            is_ok=lambda r: r.is_success,
+            pages_billed=pages_billed,
+            limiter=limiter,
+        )
+
+    def _post(
+        self,
+        path: str,
+        content: dict[str, Any],
+        *,
+        endpoint: str,
+        on_attempt: OnAttempt,
+        is_ok: Callable[[httpx.Response], bool],
+        pages_billed: Callable[[httpx.Response], int | None],
+        mode: str | None = None,
+        limiter: RateLimiter | None = None,
+        timeout_seconds: float | None = None,
     ) -> httpx.Response:
         """POST and return the last response. Raises UpstageCallError if none arrived.
 
@@ -96,21 +176,24 @@ class UpstageHttp:
             raise UpstageCallError("missing_api_key", "UPSTAGE_API_KEY is not set.")
         url = f"{self.base_url}{path}"
         headers = {"Authorization": f"Bearer {self.api_key}"}
+        timeout = timeout_seconds or self.timeout_seconds
 
         last_error: UpstageCallError | None = None
         for attempt in range(1, self.max_attempts + 1):
             if attempt > 1:
                 self.sleep(self.backoff_seconds * 2 ** (attempt - 2))
+            if limiter is not None:
+                limiter.wait()
             started = time.perf_counter()
             try:
-                resp = self.client.post(url, json=body, headers=headers)
+                resp = self.client.post(url, headers=headers, timeout=timeout, **content)
             except httpx.TimeoutException as exc:
                 last_error = UpstageCallError("timeout", f"Request timed out: {exc}")
-                on_attempt(self._failed(endpoint, attempt, started, "timeout"))
+                on_attempt(self._failed(endpoint, attempt, started, "timeout", mode))
                 continue
             except httpx.TransportError as exc:
                 last_error = UpstageCallError("network_error", f"Network error: {exc}")
-                on_attempt(self._failed(endpoint, attempt, started, "network_error"))
+                on_attempt(self._failed(endpoint, attempt, started, "network_error", mode))
                 continue
 
             ok = is_ok(resp)
@@ -123,10 +206,11 @@ class UpstageHttp:
                     status="success" if ok else "error",
                     http_status=resp.status_code,
                     latency_ms=_elapsed_ms(started),
-                    pages_billed=pages_billed if resp.is_success else None,
+                    pages_billed=pages_billed(resp) if resp.is_success else None,
                     input_tokens=usage.get("prompt_tokens"),
                     output_tokens=usage.get("completion_tokens"),
                     error=None if ok else f"http_{resp.status_code}",
+                    mode=mode,
                 )
             )
             if ok or resp.status_code not in RETRYABLE_STATUS or attempt == self.max_attempts:
@@ -135,7 +219,9 @@ class UpstageHttp:
         raise last_error
 
     @staticmethod
-    def _failed(endpoint: str, attempt: int, started: float, error: str) -> CallAttempt:
+    def _failed(
+        endpoint: str, attempt: int, started: float, error: str, mode: str | None
+    ) -> CallAttempt:
         return CallAttempt(
             provider="upstage",
             endpoint=endpoint,
@@ -144,6 +230,7 @@ class UpstageHttp:
             http_status=None,
             latency_ms=_elapsed_ms(started),
             error=error,
+            mode=mode,
         )
 
 

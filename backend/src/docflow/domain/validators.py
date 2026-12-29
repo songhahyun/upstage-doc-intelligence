@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
-from docflow.domain.parsing import is_empty_amount, normalize_amount, normalize_date
+from docflow.domain.parsing import is_empty_amount, normalize_amount, parse_date
 
 ZERO = Decimal(0)
 
@@ -75,11 +75,11 @@ def check_deposit_total(
     """The printed deposit total must equal the sum of the credit column.
 
     `deposit_amount` is the total printed on the statement (docs/api-notes.md,
-    decisions); a mismatch sends the field to review rather than replacing it.
+    decisions); a mismatch sends the field to review rather than replacing it. No credit
+    at all counts as 0, so a total above 0 is then a mismatch: the credits were missed.
     """
-    credits = [r.credit for r in rows if r.is_movement and r.credit is not None]
-    computed = sum(credits, ZERO) if credits else None
-    if deposit_amount is None or computed is None:
+    computed = sum((r.credit for r in rows if r.is_movement and r.credit is not None), ZERO)
+    if deposit_amount is None:
         return TotalCheck(None, deposit_amount, computed)
     return TotalCheck(abs(deposit_amount - computed) <= tol, deposit_amount, computed)
 
@@ -107,7 +107,7 @@ def check_closing_balance(
     return TotalCheck(abs(balance - last) <= tol, balance, last)
 
 
-# --- Rules 4 and 5 on the printed values (paths: "balance", "transactions[3].credit") ---
+# --- Rules 4, 5 and 8 on the printed values (paths: "balance", "transactions[3].credit") ---
 
 _AMOUNT_FIELDS = ("balance", "deposit_amount")
 _ROW_AMOUNTS = ("debit", "credit", "balance")
@@ -118,13 +118,29 @@ def _blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+# A number printed masked: a run of bullets, dots or X, or any asterisk ("XXXXXXXX1284").
+_MASKED = re.compile(r"[*•●∙·…]|\.{3,}|x{2,}", re.IGNORECASE)
+
+
+def is_masked_account(value: object) -> bool:
+    return not _blank(value) and _MASKED.search(str(value)) is not None
+
+
 def check_required(fields: dict) -> dict[str, str]:
-    """Rule 5: a required statement field is empty."""
-    return {name: "required field missing" for name in REQUIRED_FIELDS if _blank(fields.get(name))}
+    """Rule 5: a required statement field is empty, or an account number is printed masked."""
+    problems = {}
+    for name in REQUIRED_FIELDS:
+        value = fields.get(name)
+        # A placeholder such as "-" or "n/a" is not a balance or an account number.
+        if _blank(value) or (name != "owner_name" and is_empty_amount(value)):
+            problems[name] = "required field missing"
+    if is_masked_account(fields.get("account_number")):
+        problems["account_number"] = "account number is printed masked"
+    return problems
 
 
 def check_rows(rows: list[dict]) -> dict[str, str]:
-    """Rule 5 on the table: rows that are missing what their row type needs.
+    """Rule 8, row structure: rows that are missing what their row type needs.
 
     - an opening or closing row without a balance: the balance is the point of
       the row (an "End balance" amount the model attached to the row above);
@@ -137,10 +153,10 @@ def check_rows(rows: list[dict]) -> dict[str, str]:
     closed = False
     for i, row in enumerate(rows):
         row_type = row.get("row_type", "transaction")
-        if row_type in ("opening", "closing") and _blank(row.get("balance")):
+        if row_type in ("opening", "closing") and is_empty_amount(row.get("balance")):
             problems[f"transactions[{i}].balance"] = f"{row_type} row without a balance"
         if row_type == "transaction":
-            if all(_blank(row.get(col)) for col in _ROW_AMOUNTS):
+            if all(is_empty_amount(row.get(col)) for col in _ROW_AMOUNTS):
                 problems[f"transactions[{i}].description"] = "row without any amount"
             elif closed:
                 problems[f"transactions[{i}].description"] = "row after the closing row"
@@ -171,7 +187,7 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
     if not _blank(owner) and not re.search(r"[^\W\d_]", str(owner)):
         problems["owner_name"] = "name has no letters"
     account = fields.get("account_number")
-    if not _blank(account):
+    if not _blank(account) and not is_masked_account(account):  # masked: check_required
         compact = re.sub(r"[\s\-/.]", "", str(account))
         if not (compact.isalnum() and sum(c.isdigit() for c in compact) >= 4 and len(compact) <= 34):
             problems["account_number"] = "account number format"
@@ -187,7 +203,7 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
             row.get("row_type", "transaction") == "transaction"  # "Balance B/F", "End"
             and not row.get("date_carried")
             and not _blank(date)
-            and normalize_date(date) is None
+            and parse_date(date) is None
         ):
             problems[f"transactions[{i}].date"] = "date not readable"
     return problems

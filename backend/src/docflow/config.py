@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     upstage_timeout_seconds: float = 60.0
     upstage_max_attempts: int = 3  # first try + retries on 429/5xx/timeouts
     upstage_retry_backoff_seconds: float = 0.5  # doubles after each retry
+    upstage_extract_timeout_seconds: float = 120.0  # Information Extract is the slowest call
+    # Requests per second, within the API limits (docs/api-notes.md §1-3); 0 turns a limit off.
+    # Upstage counts per organization, so more API keys do not raise them.
+    upstage_classify_rps: float = 1.5  # the API allows 100 per minute
+    upstage_ocr_rps: float = 3.0
+    upstage_extract_rps: float = 1.0
 
     # Confidence thresholds (initial values; tune with evals).
     # No tau_ie: Information Extract confidence is "high"/"low" only (docs/api-notes.md §2).
@@ -65,7 +71,7 @@ class Settings(BaseSettings):
     max_files_per_batch: int = 50
 
     # Runtime
-    max_concurrency: int = 4
+    max_concurrency: int = 4  # documents processed at once, in the whole server process
     pricing_path: str = "./config/pricing.yaml"
 
     @field_validator("database_url")

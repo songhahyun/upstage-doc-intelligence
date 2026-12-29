@@ -52,7 +52,10 @@ def test_deposit_total_matches_credit_sum():
     assert res.ok is False and res.computed == D(500)
     assert check_deposit_total(None, rows()).ok is None
     no_credits = [r.model_copy(update={"credit": None}) for r in rows()]
-    assert check_deposit_total(D(1), no_credits).ok is None
+    # A total above 0 without any credit: the credits were missed (F4 rule 7).
+    assert check_deposit_total(D(1), no_credits).ok is False
+    assert check_deposit_total(D(0), no_credits).ok is True
+    assert check_deposit_total(None, no_credits).ok is None
 
 
 def test_closing_balance_uses_chronological_last_row():
