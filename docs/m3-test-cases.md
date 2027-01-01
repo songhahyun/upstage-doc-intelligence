@@ -14,11 +14,11 @@ Fixtures in `backend/tests/fixtures/upstage/` are two recorded statements with n
 | | |
 |---|---|
 | Run at | 2027-01-01 12:28:57 – 12:29:14 (UTC+09:00) |
-| Code | `d01623c` plus the date fix and the X6 test fix (not committed yet) |
+| Code | `8f7fc6a` |
 | Cases (sections 1–4) | **Pass 33 / 33 (100.0%) · Fail 0 / 33 (0.0%)** |
 | Automated tests | 106 of 106 passed |
 
-A case passes only if every automated test behind it passes. Section 5, the manual check with the real API, has its own results: 3 of 4 passed.
+A case passes only if every automated test behind it passes. Section 5, the manual check with the real API, has its own results: 4 of 4 passed (R3 on its second run).
 
 X6 failed in some runs on 2027-01-01 because of its test setup (several app instances closed a shared HTTP client). It now starts the app once and passed 12 repeated runs.
 
@@ -96,26 +96,29 @@ Previous run: 2026-12-29 16:27:45 – 16:28:18 (UTC+09:00), `b3ceabf`, 32 of 33 
 
 ## 5. Manual check with the real API (paid, about $0.05 per statement)
 
-**Pass 3 / 4 (75.0%) · Fail 1 / 4 (25.0%)**
+**Pass 4 / 4 (100.0%) · Fail 0 / 4 (0.0%)**
 
-Run on 2026-12-31 between 16:45:56 and 16:54:39 (UTC+09:00) with the code of `b3ceabf`. Results were read from the local database afterwards. Estimated cost: $0.37 (8 statements and 1 invoice).
+Run on 2026-12-31 between 16:45:56 and 16:54:39 (UTC+09:00) with the code of `b3ceabf`. Results were read from the local database afterwards. Estimated cost: $0.37 (8 statements and 1 invoice). R3 was run again on 2027-01-01 at 12:29:01 (UTC+09:00) with the `429` fix (about $0.23).
 
 | ID | Steps | Expected | Uploaded at (UTC+09:00) | Actual | Result |
 |---|---|---|---|---|---|
 | R1 | Upload one consistent statement | `AUTO_APPROVED`; `word` granularity returns `word_coordinates` (recorded responses used `all`) | 16:49:47 | `00898408`: `AUTO_APPROVED` in 19 s, 0 of 95 values flagged; every printed value has a location | Pass |
 | R2 | Upload one statement with a missing or masked account number | `EXTRACTION_REVIEW` with `required_missing` | 16:51:10 | `ae9c7f4b`: `EXTRACTION_REVIEW` with `required_missing`, also `balance_mismatch` and `deposit_total_mismatch` | Pass |
-| R3 | Upload five statements together | all finish; no `429` rows in `api_calls` | 16:54:09 | `d8fd426d`, `d1243862`, `e48345c0`, `eb2c4fab`, `f0bf7427`: all finished in 30 s, none `FAILED`; **two `429` rows** for `e48345c0` | **Fail** (see below) |
+| R3 | Upload five statements together | all finish; no `429` rows in `api_calls` | 2027-01-01 12:29:01 | `d8fd426d`, `d1243862`, `e48345c0`, `eb2c4fab`, `f0bf7427`: all finished in 35 s, none `FAILED`; 15 API calls, every one `200` on the first attempt | Pass (first run 2026-12-31 16:54:09: **Fail**, see below) |
 | R4 | Upload an invoice | `DONE_UNSUPPORTED`; no OCR or IE row in `api_calls` | 16:53:23 | `004f2823`: `DONE_UNSUPPORTED`; only a Classify row | Pass |
 
 One more statement, `4f5e611a`, was uploaded first (16:45:56) and went to review. It is not a consistent statement (see the table below), so it does not count for R1.
 
 ### R3 failure: cause and fix
 
+First run, 2026-12-31 16:54:09 (UTC+09:00): all five finished in 30 s, but with two `429` rows.
+
 Information Extract answered `429` to the first two attempts for `e48345c0`; the third succeeded, so no document was lost.
 
 - **Likely cause: no margin in the rate limit.** `UPSTAGE_EXTRACT_RPS=1` equaled the API limit. Calls leave our server one second apart, but upload time varies, so two can arrive within the same second. The exact call times are not recorded, so this is inferred from the row times and latencies.
 - **Retries make it worse.** The backoff (0.5 s, then 1 s) was short, and the wait time the API sends with a `429` (`X-Upstage-RateLimit-Retry-After-*`) was ignored. A third `429` would have failed the document.
-- **Fix (applied 2027-01-01, tested with mocks only).** The default is now 0.8 per second, and a `429` waits as long as the response asks. R3 stays **Fail** until it is run again.
+- **Fix (applied 2027-01-01).** The default is now 0.8 per second, and a `429` waits as long as the response asks.
+- **Second run, 2027-01-01 12:29:01 (UTC+09:00): no `429`.** This supports the 0.8 limit, on one batch. The wait after a `429` was not needed, so it is still tested with mocks only.
 
 ### Review rate
 
