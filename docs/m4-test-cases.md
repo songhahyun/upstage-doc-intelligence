@@ -11,13 +11,13 @@ pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_uploa
 
 | | |
 |---|---|
-| Automated tests run at | 2027-01-02 00:28:27 – 00:29:10 (UTC+09:00) |
-| Browser checks run at | 2027-01-02 00:43:09 – 00:44:45 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, `4be1cc9` plus the highlight color for misread rows (frontend only) |
+| Automated tests run at | 2027-01-02 01:10:26 – 01:11:19 (UTC+09:00) |
+| Browser checks run at | 2027-01-02 01:13:19 – 01:15:11 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `29a4206` |
 | Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
-| Browser checks (section 4) | **Pass 23 / 23 (100.0%) · Fail 0 / 23 (0.0%)** |
+| Browser checks (section 4) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
 | Manual checks (section 5) | **Not run: 0 of 3** |
-| All backend tests | 371 of 371 passed; `ruff check`, frontend type check and build pass |
+| All backend tests | 377 of 377 passed; `ruff check`, frontend type check and build pass |
 
 A case passes only if every automated test behind it passes.
 
@@ -72,7 +72,7 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 
 ## 4. Browser checks on real samples
 
-**Pass 23 / 23 (100.0%)**
+**Pass 24 / 24 (100.0%)**
 
 Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
@@ -101,6 +101,7 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U21 | `178d2c77`: page 1 of 4, balances printed once a day | the statement balance is not marked; the closing row is (expected 680.46, printed 1,164.53). Row 16 (no description) and row 19 (two transactions merged) are marked | Pass |
 | U22 | Reasons of a marked cell | open in a box next to the cell, which follows scrolling, does not cover the footer, and closes with Esc or a click elsewhere; Restore works with mouse and keyboard; light, dark and 800 px | Pass |
 | U23 | Colors in `178d2c77` | violet only on the closing balance; rows 16, 18, 19 and 22 teal (“Row may be misread”); text contrast at least 4.5 in both themes | Pass |
+| U24 | Edited values, and rule 9 (`178d2c77` gated again in the copy) | edited cells and fields are gray with “Edited · Restore”; a value that is still wrong keeps its color; Restore brings back value, color and confidences. Rule 9 marks rows 4, 17, 19 and 23 | Pass |
 
 The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 
@@ -131,7 +132,7 @@ Found in manual review of `178d2c77`: Balance and the closing row both read £1,
 - **Cause.** The check ignored the closing row and used the last transaction *with a printed balance*. A later debit of 1.66 without a balance was left out. For the same reason, rows were only compared when two neighbors both had a balance, so most of this statement was never checked.
 - **Fix.** Amounts of rows without a balance are carried on to the next printed balance. The statement balance must equal the closing row or the balance after the last transaction (rule 6 in [design.md F4](design.md#f4--confidence-gate-and-validation)).
 - **Effect.** Old and new rules were compared on all stored extractions. `178d2c77` has 7 balances checked instead of 1, and only its closing row is marked, because the end balance belongs to page 4. In the other statements no value is newly marked.
-- **Still not visible to any rule.** Row 17 of this statement has the description of the row above. Descriptions read one line off are found only through the rows at the ends of the shift: one without a description (new in rule 8) and one without an amount.
+- **Rows read one line off.** Rule 8 finds only the ends of a shift (a row without a description, a row without an amount). Rule 9 (row alignment) compares the printed positions and also finds row 17 in between. On all stored extractions it marks rows 4, 17, 19 and 23 of this statement, all real errors, and nothing in the others. It runs at extraction, so documents extracted earlier do not have its flags.
 
 ## Known limits
 

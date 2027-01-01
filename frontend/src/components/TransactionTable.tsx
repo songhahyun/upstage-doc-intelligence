@@ -5,7 +5,7 @@ import { useState } from "react";
 import { COLUMN_NAMES, reasonTone } from "../api/labels";
 import type { ExtractedValue, RowField, ValueFlag } from "../api/types";
 import CellPopover from "./CellPopover";
-import { CellConfidence } from "./ConfidenceBadge";
+import { CellConfidence, EditedNote } from "./ConfidenceBadge";
 import { ModelValue, ReasonList, reasonLine } from "./FieldEditor";
 import { carriedDate, cellId, ROW_FIELDS, type DraftRow, type ValueId } from "../review/draft";
 
@@ -70,9 +70,10 @@ function Row({ row, index, ...p }: RowProps) {
       {ROW_FIELDS.map((name) => {
         const id = cellId(row, name);
         const reasons = row.removed ? [] : p.reasonsOf(id);
-        const tone = reasonTone(reasons.map((r) => r.code));
         const evidence = p.evidence.get(id);
         const edited = p.isEdited(id);
+        // A problem that remains after the edit keeps its color.
+        const tone = reasonTone(reasons.map((r) => r.code)) ?? (edited && !row.removed ? "edited" : null);
         const explained = p.open === id && !row.removed && (reasons.length > 0 || (edited && evidence !== undefined));
         const common = {
           id: `value-${id}`,
@@ -120,7 +121,19 @@ function Row({ row, index, ...p }: RowProps) {
                 onChange={(e) => p.onChange(row.key, name, e.target.value)}
               />
             )}
-            {!row.removed && <CellConfidence id={`confidence-${id}`} evidence={evidence} />}
+            {!row.removed &&
+              (evidence && edited ? (
+                <EditedNote
+                  id={`confidence-${id}`}
+                  name={`row ${number}, ${COLUMN_NAMES[name]}`}
+                  onRestore={() => {
+                    p.onChange(row.key, name, evidence.value);
+                    document.getElementById(`value-${id}`)?.focus(); // the button disappears
+                  }}
+                />
+              ) : (
+                <CellConfidence id={`confidence-${id}`} evidence={evidence} />
+              ))}
             {explained && (
               <CellPopover id={`why-${id}`} anchorId={`value-${id}`} preferAbove={name === "row_type"}>
                 <span className="cell-popover__name">
@@ -130,15 +143,7 @@ function Row({ row, index, ...p }: RowProps) {
                 {evidence && !evidence.boxes.length && evidence.value && name !== "row_type" && (
                   <span className="meta">No location on the page</span>
                 )}
-                {evidence && edited && (
-                  <ModelValue
-                    value={evidence.value}
-                    onRestore={() => {
-                      p.onChange(row.key, name, evidence.value);
-                      document.getElementById(`value-${id}`)?.focus(); // the button disappears
-                    }}
-                  />
-                )}
+                {evidence && edited && <ModelValue value={evidence.value} />}
               </CellPopover>
             )}
           </td>

@@ -15,6 +15,7 @@ from docflow.domain.enums import GateFlag
 from docflow.domain.extraction import ExtractedValue, ExtractionResult, OcrResult, cell_path
 from docflow.domain.grounding import Grounding, ground
 from docflow.domain.parsing import is_empty_amount, parse_amount
+from docflow.domain.row_alignment import check_row_alignment
 from docflow.domain.statement_rows import to_transactions
 from docflow.domain.validators import (
     ORDER_UNCLEAR,
@@ -89,7 +90,7 @@ def _can_ground(item: ExtractedValue, result: ExtractionResult) -> bool:
 
 
 def evaluate(result: ExtractionResult, ocr: OcrResult, tau_ocr: float) -> GateDecision:
-    """Run rules 1-8. The document passes only if no value is flagged."""
+    """Run rules 1-9. The document passes only if no value is flagged."""
     flags: dict[str, list[Flag]] = defaultdict(list)
     groundings: dict[str, Grounding] = {}
 
@@ -111,6 +112,8 @@ def evaluate(result: ExtractionResult, ocr: OcrResult, tau_ocr: float) -> GateDe
             detail = "no OCR words at the value's location"
             flags[item.path].append(Flag(GateFlag.NOT_GROUNDED, detail))
 
+    for path, detail in check_row_alignment(result.rows, result.locations).items():
+        flags[path].append(Flag(GateFlag.ROW_MISALIGNED, detail))
     for path, found_flags in check_values(result.fields, result.rows).flags.items():
         flags[path] += found_flags
     return GateDecision(dict(flags), groundings)

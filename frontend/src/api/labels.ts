@@ -35,6 +35,7 @@ const REASON_TEXT: Record<string, string> = {
   balance_mismatch: "Balance does not add up",
   deposit_total_mismatch: "Total deposits differ from credits",
   row_structure: "Row may be misread",
+  row_misaligned: "Values from different lines",
 };
 
 export function reasonText(reason: string): string {
@@ -102,6 +103,7 @@ const TONE_OF: Record<string, ReasonTone> = {
   balance_mismatch: "mismatch",
   deposit_total_mismatch: "mismatch",
   row_structure: "misread",
+  row_misaligned: "misread",
 };
 
 export function reasonTone(codes: string[]): ReasonTone | null {

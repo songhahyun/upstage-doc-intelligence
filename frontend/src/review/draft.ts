@@ -86,6 +86,7 @@ const READING_REASONS = new Set([
   "ocr_low_confidence",
   "grounding_mismatch",
   "not_grounded",
+  "row_misaligned",
 ]);
 
 export function openReasons(

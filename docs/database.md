@@ -113,7 +113,7 @@ Work a person must do on a document (F5). M2 creates `classification` tasks; M3 
 | `document_id` | string(40) | no | FK → `documents.id`, indexed | |
 | `type` | string(16) | no | | `classification` or `extraction` |
 | `status` | string(16) | no | indexed | `pending`, `resolved` or `discarded` |
-| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text`; for extraction, one code per F4 rule: `ie_low_confidence`, `ocr_low_confidence`, `grounding_mismatch`, `not_grounded`, `invalid_format`, `required_missing`, `balance_mismatch`, `deposit_total_mismatch`, `row_structure` |
+| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text`; for extraction, one code per F4 rule: `ie_low_confidence`, `ocr_low_confidence`, `grounding_mismatch`, `not_grounded`, `invalid_format`, `required_missing`, `balance_mismatch`, `deposit_total_mismatch`, `row_structure`, `row_misaligned` |
 | `created_at` | datetime (UTC) | no | | |
 | `resolved_at` | datetime (UTC) | yes | | set when the task is closed |
 

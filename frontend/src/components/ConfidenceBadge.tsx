@@ -27,6 +27,18 @@ export function CellConfidence({ id, evidence }: { id: string; evidence: Extract
   );
 }
 
+/** Instead of the confidences, which are about the model's value, not the one a person typed. */
+export function EditedNote({ id, name, onRestore }: { id?: string; name: string; onRestore: () => void }) {
+  return (
+    <span id={id} className="edited-note">
+      Edited ·{" "}
+      <button type="button" className="link-button" title="Bring back the model's value" onClick={onRestore}>
+        Restore<span className="visually-hidden"> {name}</span>
+      </button>
+    </span>
+  );
+}
+
 export default function ConfidenceBadge({ evidence }: { evidence: ExtractedValue | undefined }) {
   if (!evidence) return <span className="meta">Added by you</span>;
   const low = ocrIsLow(evidence);

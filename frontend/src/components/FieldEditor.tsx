@@ -1,7 +1,7 @@
 // F5: edit one statement field, with its confidence, the model's value and the open reasons.
 import { FIELD_NAMES, reasonText, reasonTone } from "../api/labels";
 import type { ExtractedValue, StatementField, ValueFlag } from "../api/types";
-import ConfidenceBadge from "./ConfidenceBadge";
+import ConfidenceBadge, { EditedNote } from "./ConfidenceBadge";
 
 interface Props {
   evidence: ExtractedValue<StatementField>;
@@ -15,14 +15,24 @@ interface Props {
 export default function FieldEditor({ evidence, value, reasons, selected, onSelect, onChange }: Props) {
   const id = `value-${evidence.name}`;
   const edited = value.trim() !== evidence.value.trim();
-  const tone = reasonTone(reasons.map((r) => r.code));
+  const tone = reasonTone(reasons.map((r) => r.code)) ?? (edited ? "edited" : null);
   return (
     <div className={`field-editor${tone ? ` mark--${tone}` : ""}`} data-selected={selected}>
       <div className="field-editor__head">
         <label htmlFor={id} className="field__label">
           {FIELD_NAMES[evidence.name]}
         </label>
-        <ConfidenceBadge evidence={evidence} />
+        {edited ? (
+          <EditedNote
+            name={FIELD_NAMES[evidence.name]}
+            onRestore={() => {
+              onChange(evidence.value);
+              document.getElementById(id)?.focus(); // the button disappears
+            }}
+          />
+        ) : (
+          <ConfidenceBadge evidence={evidence} />
+        )}
       </div>
       <input
         id={id}
@@ -38,7 +48,7 @@ export default function FieldEditor({ evidence, value, reasons, selected, onSele
       />
       <div id={`${id}-notes`} className="field-editor__notes">
         <ReasonList reasons={reasons} />
-        {edited && <ModelValue value={evidence.value} onRestore={() => onChange(evidence.value)} />}
+        {edited && <ModelValue value={evidence.value} />}
       </div>
     </div>
   );
@@ -68,13 +78,10 @@ export function ReasonList({ reasons }: { reasons: ValueFlag[] }) {
   );
 }
 
-export function ModelValue({ value, onRestore }: { value: string; onRestore: () => void }) {
+export function ModelValue({ value }: { value: string }) {
   return (
     <span className="meta">
-      Model read: <strong>{value || "nothing"}</strong> ·{" "}
-      <button type="button" className="link-button" onClick={onRestore}>
-        Restore
-      </button>
+      Model read: <strong>{value || "nothing"}</strong>
     </span>
   );
 }
