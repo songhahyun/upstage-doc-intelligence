@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
 from docflow.domain.enums import GateFlag
@@ -151,14 +152,27 @@ def check_values(
 def _balance_problems(
     fields: dict, rows: list[Transaction], recon: ReconcileResult
 ) -> dict[str, str]:
-    problems = {cell_path(i, "balance"): "running balance does not add up" for i in recon.mismatches}
-    if check_closing_balance(parse_amount(fields.get("balance")), rows, recon.order).ok is False:
-        problems["balance"] = "differs from the balance of the last transaction"
+    problems = {
+        cell_path(i, "balance"): _difference("expected", recon.expected[i], rows[i].balance)
+        for i in recon.mismatches
+    }
+    closing = check_closing_balance(parse_amount(fields.get("balance")), rows, recon.order)
+    if closing.ok is False:
+        problems["balance"] = _difference(
+            "last transaction has", closing.computed, closing.printed
+        )
     return problems
+
+
+def _difference(label: str, computed: Decimal, given: Decimal) -> str:
+    """For example "expected 751,548.72, difference -31,600.00" (given minus computed)."""
+    return f"{label} {computed:,f}, difference {given - computed:+,f}"
 
 
 def _deposit_problems(fields: dict, rows: list[Transaction]) -> dict[str, str]:
     printed = parse_amount(fields.get("deposit_amount"))
-    if check_deposit_total(printed, rows).ok is False:
-        return {"deposit_amount": "differs from the sum of credits"}
+    total = check_deposit_total(printed, rows)
+    if total.ok is False:
+        detail = _difference("credits add up to", total.computed, total.printed)
+        return {"deposit_amount": detail}
     return {}

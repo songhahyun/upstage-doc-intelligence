@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError, documentImageUrl, getReviewTask, listReviewTasks, resolveExtraction } from "../api/client";
-import { COLUMN_NAMES, FIELD_NAMES, reasonTone } from "../api/labels";
+import { COLUMN_NAMES, FIELD_NAMES, reasonTone, waitingDays } from "../api/labels";
 import type { Extraction, ReviewTaskDetail, RowField, StatementField } from "../api/types";
 import ConfidenceBadge from "../components/ConfidenceBadge";
 import DocumentViewer, { type Highlight } from "../components/DocumentViewer";
@@ -62,7 +62,7 @@ export default function ExtractionReviewPage() {
       </div>
       <div role="status" className={`alert ${open ? "alert--warning" : "alert--info"}`}>
         {open
-          ? "The extracted values have expired and can no longer be reviewed."
+          ? "The extracted values are no longer available, so this document cannot be reviewed."
           : t.type !== "extraction"
             ? "This document is waiting for its class, not for field review."
             : t.status === "discarded"
@@ -216,6 +216,7 @@ function Review({ task, extraction }: { task: ReviewTaskDetail; extraction: Extr
           <h1 className="section-title">{doc.filename}</h1>
           <span className="meta" data-testid="open-count">
             Bank statement · {open.length === 0 ? "nothing left to check" : `${plural(open.length, "value")} to check`}
+            {" · "}waiting {waitingDays(task.created_at).toLowerCase()}
           </span>
         </div>
         {position >= 0 && queue.data && (
@@ -309,7 +310,7 @@ function Review({ task, extraction }: { task: ReviewTaskDetail; extraction: Extr
                   )}
                 </>
               ) : (
-                <span className="meta">Select a cell to see where it was read and why it is marked.</span>
+                <span className="meta">Under each value: extraction confidence · OCR confidence. Select a cell to see why it is marked.</span>
               )}
             </div>
 

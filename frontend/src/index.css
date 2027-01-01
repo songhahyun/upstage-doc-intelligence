@@ -235,6 +235,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.92em; }
 .data-table th, .data-table td { text-align: left; padding: 16px 24px; border-top: 1px solid var(--bg-canvas); vertical-align: middle; }
 .data-table thead th { border-top: none; padding-top: 4px; padding-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
 .data-table tbody th { font-weight: 600; }
+.data-table--wrap tbody th { overflow-wrap: anywhere; } /* long file names and batch ids */
 .data-table .cell-muted { color: var(--text-secondary); }
 .data-table__alert td { border-top: none; padding-top: 0; }
 
@@ -396,12 +397,12 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
 .reason--mismatch { color: var(--mismatch-fg); }
 .reason__detail { font-weight: 500; }
 
-.cell-detail { position: sticky; top: -16px; z-index: 2; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: var(--bg-canvas); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.cell-detail { flex: none; position: sticky; top: -16px; z-index: 2; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: var(--bg-canvas); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .cell-detail__name { font-size: 13px; font-weight: 700; }
 .extraction-panel .table-scroll { flex: none; }
 .edit-table { width: 100%; min-width: 716px; border-collapse: collapse; font-size: 13px; }
 .edit-table th { padding: 4px; text-align: left; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
-.edit-table td { padding: 1px; border: 1px solid var(--border-default); }
+.edit-table td { padding: 1px; vertical-align: top; border: 1px solid var(--border-default); }
 .edit-table td[data-selected="true"] { box-shadow: inset 0 0 0 2px var(--accent-outline); }
 .edit-table td[data-edited="true"] .cell-input { font-weight: 700; }
 .edit-table .col-row_type { width: 110px; }
@@ -409,11 +410,14 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
 .edit-table .col-description { min-width: 118px; }
 .edit-table .col-debit, .edit-table .col-credit, .edit-table .col-balance { width: 104px; }
 .edit-table .col-actions { position: sticky; right: 0; width: 56px; padding: 1px 0; border: none; white-space: nowrap; background: var(--bg-surface); }
-.cell-input { width: 100%; height: 34px; padding: 0 6px; border: none; background: transparent; color: var(--text-primary); font: inherit; }
+.cell-input { display: block; width: 100%; height: 28px; padding: 0 6px; border: none; background: transparent; color: var(--text-primary); font: inherit; }
 .cell-input:focus { outline: none; }
 .cell-input option { background: var(--bg-surface); }
 .cell-input::placeholder { color: var(--text-tertiary); font-style: italic; }
 .col-debit .cell-input, .col-credit .cell-input, .col-balance .cell-input { text-align: right; font-variant-numeric: tabular-nums; }
+.cell-confidence { position: relative; display: block; padding: 0 6px 4px; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--text-secondary); }
+.cell-confidence .is-low { font-weight: 700; color: var(--warning-fg); }
+.col-debit .cell-confidence, .col-credit .cell-confidence, .col-balance .cell-confidence { text-align: right; }
 .col-actions .icon-button { width: 26px; }
 .is-removed .cell-input { text-decoration: line-through; opacity: 0.5; }
 

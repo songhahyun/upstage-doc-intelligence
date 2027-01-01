@@ -1,7 +1,9 @@
 // F5: editable transaction table. Each cell that needs a look is marked on its own. The
 // details of the selected cell are shown above the table, where there is room for them.
-import { COLUMN_NAMES, reasonText, reasonTone } from "../api/labels";
+import { COLUMN_NAMES, reasonTone } from "../api/labels";
 import type { ExtractedValue, RowField, ValueFlag } from "../api/types";
+import { CellConfidence } from "./ConfidenceBadge";
+import { reasonLine } from "./FieldEditor";
 import { carriedDate, cellId, ROW_FIELDS, type DraftRow, type ValueId } from "../review/draft";
 
 const ROW_TYPE_NAMES: Record<string, string> = {
@@ -65,7 +67,8 @@ function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
           disabled: row.removed,
           "aria-label": `Row ${number}, ${COLUMN_NAMES[name]}`,
           "aria-invalid": tone === "invalid",
-          title: reasons.map((r) => reasonText(r.code)).join(", ") || undefined,
+          title: reasons.map(reasonLine).join(", ") || undefined,
+          "aria-describedby": `confidence-${id}`,
           onFocus: () => p.onSelect(id),
         };
         return (
@@ -93,6 +96,7 @@ function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
                 onChange={(e) => p.onChange(row.key, name, e.target.value)}
               />
             )}
+            {!row.removed && <CellConfidence id={`confidence-${id}`} evidence={p.evidence.get(id)} />}
           </td>
         );
       })}

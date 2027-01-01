@@ -25,7 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from docflow.domain.enums import ReviewStatus
-from docflow.pipeline.states import DocumentStatus
+from docflow.pipeline.states import WAITING_FOR_REVIEW, DocumentStatus
 from docflow.storage.db import Base
 
 
@@ -100,12 +100,15 @@ class Document(Base):
 
     @property
     def blobs_available(self) -> bool:
-        """Are the image and the raw extraction still within their lifetime?"""
-        return (
-            self.blob_path is not None
-            and self.blob_expires_at is not None
-            and self.blob_expires_at > utcnow()
-        )
+        """May the image and the raw extraction still be read?
+
+        They do not expire while the document waits for a review (F5).
+        """
+        if self.blob_path is None:
+            return False
+        if self.status in WAITING_FOR_REVIEW:
+            return True
+        return self.blob_expires_at is not None and self.blob_expires_at > utcnow()
 
 
 class ApiCall(Base):

@@ -2,9 +2,34 @@
 import { percent } from "../api/labels";
 import type { ExtractedValue } from "../api/types";
 
+const ocrIsLow = (evidence: ExtractedValue) => evidence.flags.some((f) => f.code === "ocr_low_confidence");
+
+/** The same two values in one small line, for a table cell. Nothing for an empty cell. */
+export function CellConfidence({ id, evidence }: { id: string; evidence: ExtractedValue | undefined }) {
+  if (!evidence?.value) return null;
+  const { ie_confidence: ie, ocr_confidence: ocr } = evidence;
+  return (
+    <span id={id} className="cell-confidence">
+      {ie && (
+        <span className={ie === "low" ? "is-low" : undefined}>
+          <span className="visually-hidden">Extraction confidence </span>
+          {ie === "low" ? "Low" : "High"}
+        </span>
+      )}
+      {ie && ocr != null && " · "}
+      {ocr != null && (
+        <span className={ocrIsLow(evidence) ? "is-low" : undefined}>
+          <span className="visually-hidden">OCR confidence </span>
+          {percent(ocr)}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function ConfidenceBadge({ evidence }: { evidence: ExtractedValue | undefined }) {
   if (!evidence) return <span className="meta">Added by you</span>;
-  const low = evidence.flags.some((f) => f.code === "ocr_low_confidence");
+  const low = ocrIsLow(evidence);
   return (
     <span className="chips chips--tight">
       {evidence.ie_confidence && (

@@ -44,6 +44,12 @@ export default function FieldEditor({ evidence, value, reasons, selected, onSele
   );
 }
 
+/** The reason in one line, for a tooltip. */
+export function reasonLine(reason: ValueFlag): string {
+  const detail = extraDetail(reason);
+  return reasonText(reason.code) + (detail ? ` (${detail})` : "");
+}
+
 /** The detail, unless it only repeats the reason. */
 function extraDetail({ code, detail }: ValueFlag): string | null {
   return reasonTone([code]) === "unsure" || reasonText(code).toLowerCase() === detail.toLowerCase() ? null : detail;

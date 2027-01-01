@@ -39,6 +39,7 @@ def test_corrupted_balance_is_flagged():
     res = reconcile_running_balance(data)
     assert res.order == "as_printed"
     assert 2 in res.mismatches
+    assert res.expected[2] == D(1300)
 
 
 def test_too_few_rows_are_unchecked():
@@ -87,6 +88,11 @@ def test_opening_row_seeds_and_closing_row_is_checked():
 def test_newest_first_statement_with_summary_rows():
     res = reconcile_running_balance(list(reversed(_statement())))
     assert res.order == "reversed" and res.mismatches == []
+
+
+def test_expected_balance_on_a_newest_first_statement():
+    res = reconcile_running_balance(list(reversed(_statement(closing_balance=D(9999)))))
+    assert res.order == "reversed" and res.expected == {0: D(1200)}
 
 
 def test_totals_ignore_summary_rows():

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
@@ -22,6 +22,7 @@ class ReconcileResult:
     order: str  # "as_printed" | "reversed" | "unchecked"
     checked: int
     mismatches: list[int]  # indexes into the original (as printed) row list
+    expected: dict[int, Decimal] = field(default_factory=dict)  # mismatch -> computed balance
 
     @property
     def newest_first(self) -> bool:
@@ -29,13 +30,14 @@ class ReconcileResult:
         return self.order == "reversed" and 2 * len(self.mismatches) < self.checked
 
 
-def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, list[int]]:
+def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, dict[int, Decimal]]:
     """Check rows assuming they are in chronological order.
 
     A closing row must repeat the previous balance; an opening row only seeds it.
+    Returns how many were checked, and the computed balance of each row that differs.
     """
     checked = 0
-    bad: list[int] = []
+    bad: dict[int, Decimal] = {}
     for i in range(1, len(rows)):
         prev, cur = rows[i - 1], rows[i]
         if prev.balance is None or cur.balance is None:
@@ -48,7 +50,7 @@ def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, list[int]]:
             expected = prev.balance + (cur.credit or ZERO) - (cur.debit or ZERO)
         checked += 1
         if abs(expected - cur.balance) > tol:
-            bad.append(i)
+            bad[i] = expected
     return checked, bad
 
 
@@ -67,10 +69,10 @@ def reconcile_running_balance(
     checked_rev, bad_rev = _mismatches(list(reversed(rows)), tol)
     if checked_fwd == 0 and checked_rev == 0:
         return ReconcileResult("unchecked", 0, [])
-    bad_rev_mapped = sorted(n - 1 - i for i in bad_rev)
-    if len(bad_fwd) <= len(bad_rev_mapped):
-        return ReconcileResult("as_printed", checked_fwd, bad_fwd)
-    return ReconcileResult("reversed", checked_rev, bad_rev_mapped)
+    if len(bad_fwd) <= len(bad_rev):
+        return ReconcileResult("as_printed", checked_fwd, sorted(bad_fwd), bad_fwd)
+    mapped = {n - 1 - i: expected for i, expected in bad_rev.items()}
+    return ReconcileResult("reversed", checked_rev, sorted(mapped), mapped)
 
 
 @dataclass(frozen=True)

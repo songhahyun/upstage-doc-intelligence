@@ -13,7 +13,7 @@ from datetime import timedelta
 import pytest
 
 from docflow.pipeline.states import DocumentStatus as S
-from docflow.storage.blob_store import confirmed_key
+from docflow.storage.blob_store import confirmed_key, extraction_key
 from docflow.storage.models import Document, utcnow
 from docflow.storage.repositories import extracted_fields_repo
 from tests.conftest import classify_says, png, recorded
@@ -134,9 +134,26 @@ def test_unmasked_values_are_not_cached_or_listed(client, task):
     assert "EMBER FALCON GRANITE" not in client.get("/api/review/tasks").text
 
 
-def test_expired_values_cannot_be_read_or_confirmed(client, app, task):
+def test_a_waiting_statement_never_expires(client, app, task):
+    update_document(app, task, blob_expires_at=utcnow() - timedelta(days=30))
+    late = detail(client, task["id"])
+    assert late["extraction"] == task["extraction"]
+    assert late["document"]["has_image"] is True
+    image = f"/api/documents/{task['document']['id']}/image"
+    assert client.get(image).status_code == 200
+    # Uploading the file again still points at the waiting document.
+    files = [("files", ("again.png", png("a.png"), "application/octet-stream"))]
+    again = client.post("/api/batches", files=files).json()["documents"][0]
+    assert again["status"] == S.DUPLICATE_FILE
+
+    assert send(client, late, "confirm", corrected(late)).status_code == 200
+    assert status_of(client, task) == S.CONFIRMED
+    assert client.get(image).status_code == 404  # decided: the lifetime applies again
+
+
+def test_missing_values_cannot_be_read_or_confirmed(client, app, task):
     values = corrected(task)
-    update_document(app, task, blob_expires_at=utcnow() - timedelta(seconds=1))
+    app.state.blobs.delete(extraction_key(task["document"]["id"]))
     assert detail(client, task["id"])["extraction"] is None
     assert send(client, task, "confirm", values).status_code == 409
     assert status_of(client, task) == S.EXTRACTION_REVIEW
@@ -171,6 +188,19 @@ def test_issue_paths_count_the_submitted_rows(client, task):
     values["rows"][1]["date"] = "31 Feb"  # extracted row 2
     assert issues(send(client, task, "check", values).json()) == {
         "transactions[1].date": ["invalid_format"]
+    }
+
+
+def test_mismatches_say_what_was_expected(client, task):
+    values = corrected(task)
+    values["fields"] |= {"balance": "502,941,100", "deposit_amount": "114,000,000"}
+    values["rows"][9]["balance"] = "502,941,139.50"
+    found = send(client, task, "check", values).json()["check"]["issues"]
+    assert {i["path"]: i["detail"] for i in found} == {
+        "transactions[9].balance": "expected 502,941,139, difference +0.50",
+        "transactions[10].balance": "expected 502,941,139.50, difference -0.50",
+        "balance": "last transaction has 502,941,139.50, difference -39.50",
+        "deposit_amount": "credits add up to 114,000,560, difference -560",
     }
 
 

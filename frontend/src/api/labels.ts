@@ -52,6 +52,12 @@ export function formatDateTime(iso: string): string {
   return DATE_TIME.format(new Date(iso));
 }
 
+/** Whole days a review task has been waiting, e.g. "3 days". */
+export function waitingDays(since: string): string {
+  const days = Math.floor((Date.now() - Date.parse(since)) / 86_400_000);
+  return days < 1 ? "Less than a day" : days === 1 ? "1 day" : `${days} days`;
+}
+
 /** The class shown for a document: the final label, or the model's guess while in review. */
 export function shownClass(cls: Classification | null): string | null {
   return cls?.label_final ?? cls?.label_model ?? null;

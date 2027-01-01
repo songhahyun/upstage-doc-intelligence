@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { listReviewTasks } from "../api/client";
-import { formatDateTime, labelName, percent, reasonText } from "../api/labels";
+import { formatDateTime, labelName, percent, reasonText, waitingDays } from "../api/labels";
 import type { ReviewTask, ReviewType } from "../api/types";
 import SortHeader, { nextSort, sortRows, type SortState } from "../components/SortHeader";
 
@@ -37,7 +37,7 @@ const COLUMNS: [SortKey, string, string][] = [
   ["why", "Why", "20%"],
   ["class", "Model class", "13%"],
   ["confidence", "Confidence", "11%"],
-  ["waiting", "Waiting since", "15%"],
+  ["waiting", "Waiting", "15%"],
 ];
 
 export function reviewPath(task: Pick<ReviewTask, "id" | "type">): string {
@@ -56,7 +56,7 @@ export default function ReviewQueuePage() {
   });
 
   return (
-    <section className="page">
+    <section className="page page--wide">
       <div className="page-header">
         <h1 className="page-title">Review queue</h1>
         <p className="page-lead">Documents the system was unsure about. Each one waits here until you decide.</p>
@@ -93,7 +93,7 @@ export default function ReviewQueuePage() {
             <p className="empty-state">Nothing to review. New uncertain documents will appear here.</p>
           ) : (
             <div className="table-scroll">
-              <table className="data-table">
+              <table className="data-table data-table--wrap">
                 <thead>
                   <tr>
                     <th scope="col" style={{ width: "22%" }}>File</th>
@@ -126,7 +126,10 @@ export default function ReviewQueuePage() {
                       </td>
                       <td className="cell-muted">{labelName(t.document.classification?.label_model)}</td>
                       <td className="cell-muted">{percent(t.document.classification?.confidence)}</td>
-                      <td className="cell-muted">{formatDateTime(t.created_at)}</td>
+                      <td>
+                        <span className="cell-title">{waitingDays(t.created_at)}</span>
+                        <span className="meta">since {formatDateTime(t.created_at)}</span>
+                      </td>
                       <td>
                         <Link className="btn btn--soft btn--sm" to={reviewPath(t)}>
                           {t.type === "classification" ? "Set class" : "Review"}

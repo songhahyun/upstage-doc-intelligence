@@ -68,7 +68,8 @@ def get_document_image(
     doc = _get_document(session, document_id)
     data = blobs.get(doc.blob_path) if doc.blobs_available else None
     if data is None:
-        # Duplicates never store an image; others expire after BLOB_TTL_HOURS.
+        # Duplicates never store an image; others expire after BLOB_TTL_HOURS, but not
+        # while they wait for a review.
         raise HTTPException(status_code=404, detail="Image is not available.")
     ext = doc.blob_path.rsplit(".", 1)[-1]
     return Response(content=data, media_type=MEDIA_TYPES.get(ext, "application/octet-stream"))

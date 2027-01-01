@@ -133,7 +133,7 @@ class ExtractionOut(BaseModel):
 
 
 class ReviewTaskDetail(ReviewTaskOut):
-    """`extraction` is set while an extraction task is pending and its values have not expired."""
+    """`extraction` is set while an extraction task is pending and its values are available."""
 
     extraction: ExtractionOut | None = None
     can_discard: bool = False

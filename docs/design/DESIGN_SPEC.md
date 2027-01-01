@@ -141,7 +141,7 @@ Only bank statements reach this screen for field review (class reviews use a sim
 - Top bar: back to summary, file name, meta (Bank statement · n fields need review), document pager (“1 of 2”, prev / next).
 - **Left: original document viewer** — zoom control, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review are colored by kind of reason, with a legend. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
 - **Right: Extracted fields panel** — filter chips `All 5` / `Needs review 2`; fields: Account holder, Account number, Balance, Total deposits, Bank name — each with label, IE confidence (`high` / `low`), OCR confidence %, editable input. Fields that need review get warning tint + the reason (e.g. “Value differs from the OCR text”, “Total deposits differ from the sum of credits”).
-- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; a line above the table shows the confidence and reasons of the selected cell. Rows can be removed, restored and inserted.
+- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; each value has its two confidences under it in small type (`High · 99.2%`, low ones in the warning color); a line above the table shows the reasons of the selected cell. Rows can be removed, restored and inserted.
 - Footer: **Discard** (only when every transaction already exists), **Undo all changes**, **Approve & next** (primary, `Ctrl+Enter`; blocked while a value fails format validation).
 
 ### 5. History
@@ -171,7 +171,7 @@ Only bank statements reach this screen for field review (class reviews use a sim
 1. The previews show an **Edit table** button; the table is edited in place instead (§3.4).
 2. **History** sample rows predate the classify/IE split — apply the rule in §3.5.
 3. **Upload** document-type chips: with automatic Classify, keep `Auto-detect` as default; a manual pick should act as a class hint/override.
-4. **Review queue** nav item has no dedicated screen yet — reuse the Summary “Needs your attention” list across all batches.
+4. **Review queue** nav item reuses the Summary “Needs your attention” list across all batches, with a **Waiting** column: whole days since the document entered review (“3 days”) and the date. The review pages show the same number of days.
 5. Sample data (file names, numbers) is illustrative only.
 6. **Screen sources and previews** still show the old classes and fields (Contract, statement period, currency, opening balance, 85% threshold). Use the lists in this spec.
 7. **Cancel batch**, **Export CSV / JSON** and the **History** search have no API in design.md §5.1. Leave them out until they are added there.

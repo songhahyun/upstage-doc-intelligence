@@ -4,35 +4,39 @@ Covers the extraction part of F5 ([design.md](design.md#f5--human-in-the-loop-re
 
 ```bash
 cd backend
-pytest tests/test_extraction_review.py tests/test_blob_store.py
+pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_upload_dedupe.py
 ```
 
 ## Latest run
 
 | | |
 |---|---|
-| Automated tests run at | 2027-01-01 13:00:38 – 13:01:24 (UTC+09:00) |
-| Browser checks run at | 2027-01-01 13:01:31 – 13:02:25 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `cd50609` |
-| Cases (sections 1–3) | **Pass 21 / 21 (100.0%) · Fail 0 / 21 (0.0%)** |
-| Browser checks (section 4) | **Pass 17 / 17 (100.0%) · Fail 0 / 17 (0.0%)** |
+| Automated tests run at | 2027-01-01 23:39:16 – 23:40:18 (UTC+09:00) |
+| Browser checks run at | 2027-01-01 23:42:08 – 23:43:35 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `d2a13e4` |
+| Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
+| Browser checks (section 4) | **Pass 20 / 20 (100.0%) · Fail 0 / 20 (0.0%)** |
 | Manual checks (section 5) | **Not run: 0 of 3** |
-| All backend tests | 363 of 363 passed; `ruff check`, frontend type check and build pass |
+| All backend tests | 367 of 367 passed; `ruff check`, frontend type check and build pass |
 
 A case passes only if every automated test behind it passes.
+
+This run covers the changes made after the first version (`d2a13e4`): no time limit on reviews, days waited, confidences in the transaction table, and computed values in mismatch reasons.
 
 An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It was a real bug in the application and is fixed: see [B1](#b1-first-uploads-could-fail-on-windows).
 
 ## 1. Task detail and check (`test_extraction_review.py`)
 
-**Pass 8 / 8 (100.0%)**
+**Pass 10 / 10 (100.0%)**
 
 | ID | Case | Expected | Result |
 |---|---|---|---|
 | D1 | Open a pending task | unmasked values, both confidences, word boxes and reasons per value | Pass |
 | D2 | Date copied from the row above | returned empty and marked `date_carried`, because it is not printed | Pass |
 | D3 | Personal data in responses | task detail is `no-store`; the task list has no extracted values | Pass |
-| D4 | Values past their lifetime (`BLOB_TTL_HOURS`) | not returned; confirming gives 409 | Pass |
+| D4 | Statement waiting for 30 days, past `BLOB_TTL_HOURS` | values and image still available; uploading the file again is a duplicate of it; it can be confirmed | Pass |
+| D9 | Raw extraction file missing | no values; confirming gives 409 | Pass |
+| D10 | Running balance, statement balance and deposit total that do not add up | the reason gives the computed value and the difference | Pass |
 | D5 | Check uncorrected values | every problem reported; only `invalid_format` is blocking; nothing saved | Pass |
 | D6 | Check corrected values | no problems | Pass |
 | D7 | Rows removed before the check | problem paths count the submitted rows | Pass |
@@ -54,9 +58,9 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 | F8 | Four confirmations at once | one saved, three get 409; no mix of values. Confirming one document leaves the others | Pass |
 | F9 | Personal data and cost | corrected name and account number absent from the database and logs; no Upstage call | Pass |
 
-## 3. Discard and blob store (`test_extraction_review.py`, `test_blob_store.py`)
+## 3. Discard, blob store and failed documents (`test_extraction_review.py`, `test_blob_store.py`, `test_upload_dedupe.py`)
 
-**Pass 4 / 4 (100.0%)**
+**Pass 5 / 5 (100.0%)**
 
 | ID | Case | Expected | Result |
 |---|---|---|---|
@@ -64,12 +68,13 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 | X2 | Discard anything else | 409 | Pass |
 | X3 | Blob key outside the store | refused | Pass |
 | X4 | First files written at the same moment | all stored ([B1](#b1-first-uploads-could-fail-on-windows)) | Pass |
+| X5 | Upload the file of a `FAILED` document again, at once and two days later | not a duplicate; Classify is called again | Pass |
 
 ## 4. Browser checks on real samples
 
-**Pass 17 / 17 (100.0%)**
+**Pass 20 / 20 (100.0%)**
 
-Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The script is not in the repository, because it needs those local samples.
+Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. Two of the five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
 | ID | Case | Actual | Result |
 |---|---|---|---|
@@ -86,12 +91,15 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U11 | Keyboard only | edit and approve with Tab and `Ctrl+Enter` | Pass |
 | U12 | Discard | button only on a document marked `content_full` (set by hand in the copy); the task closes | Pass |
 | U13 | Someone else decides first | error message, page stays open | Pass |
-| U14 | Expired values | message instead of the form | Pass |
+| U14 | Past the 24-hour lifetime; then with the raw file missing | image and form shown as usual; a message instead of the form | Pass |
 | U15 | Dark theme; 800 px window | no horizontal overflow | Pass |
 | U16 | Approve the last one | back to an empty queue | Pass |
 | U17 | Script errors on any page | none | Pass |
+| U18 | Days waited, for tasks 1, 25 and 73 hours old | “Less than a day”, “1 day”, “3 days” in the queue, and on the review page; the queue table fits at 1280 and 1440 px | Pass |
+| U19 | Confidence under each transaction value, in all five statements | 362 cells match the API; 16 low values marked; none under empty cells | Pass |
+| U20 | `d1243862`: balances that do not add up | the computed value and the difference are shown for all 8 rows and the statement balance. The statement itself prints these numbers; nothing was misread | Pass |
 
-The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table.
+The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 
 ## 5. Manual checks
 
@@ -103,7 +111,7 @@ The first runs led to these changes: the date order choice (U8; before, all 11 d
 | H2 | Upload a new statement with the real API (about $0.05), then review it | it reaches the queue and can be approved | Not run |
 | H3 | Discard a real content duplicate | moved to **M5**: content duplicates are not detected before that | Moved to M5 |
 
-To run H1: start the backend and the frontend, open `http://localhost:5173/review?type=extraction`, and choose Review. The five statements expire on 2027-01-02 at 12:29 (UTC+09:00), 24 hours after upload.
+To run H1: start the backend and the frontend, open `http://localhost:5173/review?type=extraction`, and choose Review. There is no time limit.
 
 ## B1: first uploads could fail on Windows
 
@@ -115,5 +123,5 @@ To run H1: start the backend and the frontend, open `http://localhost:5173/revie
 
 ## Known limits
 
-- **Expired tasks stay in the queue.** After `BLOB_TTL_HOURS` (24) a pending task can no longer be confirmed, and uploading the file again is refused as a duplicate. To be handled with the TTL cleanup in M5.
-- **Missing or masked account number.** A statement can be confirmed without a usable account number. M5 must decide where its transactions go, because it has no account key.
+- **Raw personal data is kept until the review.** Nothing is deleted by age; see Retention in [design.md F6](design.md#f6--pii-masking-and-account-key).
+- **Missing or masked account number.** A statement can be confirmed without a usable account number. M5 stores it without an account; see [design.md F7](design.md#f7--persistence-and-idempotency).

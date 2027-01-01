@@ -55,7 +55,7 @@ def can_discard(doc: Document) -> bool:
 
 
 def load_extraction(doc: Document, blobs: BlobStore) -> ExtractionResult | None:
-    """The unmasked values as extracted, or None once they have expired."""
+    """The unmasked values as extracted, or None when they are no longer available."""
     data = blobs.get(extraction_key(doc.id)) if doc.blobs_available else None
     if data is None:
         return None

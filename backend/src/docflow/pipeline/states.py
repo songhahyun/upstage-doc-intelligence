@@ -43,6 +43,9 @@ TERMINAL_STATES = frozenset(
     status for status, nxt in ALLOWED_TRANSITIONS.items() if not nxt
 )
 
+# Waiting for a person, which has no time limit: the image and the extracted values stay readable.
+WAITING_FOR_REVIEW = frozenset({S.CLASSIFICATION_REVIEW, S.EXTRACTION_REVIEW})
+
 
 def can_transition(current: DocumentStatus, target: DocumentStatus) -> bool:
     return target in ALLOWED_TRANSITIONS[current]
