@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 
 from docflow.domain.partial_date import PartialDate
@@ -26,6 +27,10 @@ _MONTHS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
     "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
 }
+# "11/18/2021", "01-12-21"; "10/05" without a year (not with a dot: that is an amount).
+_NUMERIC_DATE = re.compile(r"(\d{1,2})(?:[-/.](\d{1,2})[-/.](\d{4}|\d{2})|[-/](\d{1,2}))")
+_WEEKDAY = re.compile(r"^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+")
+_TIME = re.compile(r",?\s+\d{1,2}:\d{2}(:\d{2})?(\s*[ap]m)?$")
 _HONORIFICS = re.compile(r"^(mr|mrs|ms|miss|dr|prof|sir|madam)\.?\s+", re.IGNORECASE)
 
 
@@ -113,30 +118,30 @@ def _iso(year: int | None, month: int, day: int) -> str | None:
 
 
 def normalize_date(value: object, *, dayfirst: bool = True) -> str | None:
-    """Parse a printed date. Numeric d/m order follows `dayfirst`."""
+    """Parse a printed date. Numeric d/m order follows `dayfirst` (see detect_dayfirst)."""
     if _is_blank(value):
         return None
-    text = re.sub(r"\s+", " ", str(value).strip().lower())
-    text = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text)
+    text = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", _date_text(value))
 
     if re.fullmatch(r"--\d{2}-\d{2}", text):
         return text
     m = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
     if m:
         return _iso(int(m[1]), int(m[2]), int(m[3]))
-    m = re.fullmatch(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})", text)
-    if m:
-        first, second = int(m[1]), int(m[2])
+    numeric = _numeric_date(text)
+    if numeric:
+        first, second, year = numeric
         day, month = (first, second) if dayfirst else (second, first)
-        return _iso(_year(m[3]), month, day)
+        return _iso(year, month, day)
 
     # Day and month name in either order, optional year: "11 jan 13", "08 may13",
-    # "1 sept.", "august 26 , 1994", "07 february 2014".
-    m = re.fullmatch(r"(\d{1,2})\s*([a-z]+)\.?\s*,?\s*(\d{2}|\d{4})?\.?", text)
+    # "1 sept.", "august 26 , 1994", "07 february 2014", "29-nov-2017", "16/mar/2017".
+    m = re.fullmatch(r"(\d{1,2})[\s/-]*([a-z]+)\.?[\s,/-]*(\d{2}|\d{4})?\.?", text)
     if m:
         day, month_name, year = int(m[1]), m[2], m[3]
     else:
-        m = re.fullmatch(r"([a-z]+)\.?\s*(\d{1,2})\s*,?\s*(\d{2}|\d{4})?\.?", text)
+        # The year needs a separator here: "jan 2018" is not 20 January 2018.
+        m = re.fullmatch(r"([a-z]+)\.?[\s/-]*(\d{1,2})(?:[\s,/-]+(\d{2}|\d{4}))?\.?", text)
         if not m:
             return None
         month_name, day, year = m[1], int(m[2]), m[3]
@@ -146,9 +151,61 @@ def normalize_date(value: object, *, dayfirst: bool = True) -> str | None:
     return _iso(_year(year) if year else None, month, day)
 
 
-def parse_date(value: object) -> PartialDate | None:
-    """The printed date, or None when unreadable or not in the calendar ("31 Feb")."""
-    text = normalize_date(value)
+def _date_text(value: object) -> str:
+    """Lower case, single spaces, without a weekday or a time of day."""
+    text = re.sub(r"\s+", " ", str(value).strip().lower())
+    return _TIME.sub("", _WEEKDAY.sub("", text))
+
+
+def _numeric_date(text: str) -> tuple[int, int, int | None] | None:
+    """(first number, second number, year) of "11/18/2021" or "10/05"."""
+    m = _NUMERIC_DATE.fullmatch(text)
+    if not m:
+        return None
+    return int(m[1]), int(m[2] or m[4]), _year(m[3]) if m[3] else None
+
+
+def has_ambiguous_order(value: object) -> bool:
+    """Would "day first" and "month first" read this as two different dates?"""
+    numeric = None if _is_blank(value) else _numeric_date(_date_text(value))
+    return numeric is not None and numeric[0] != numeric[1] and max(numeric[:2]) <= 12
+
+
+def detect_dayfirst(values: Iterable[object]) -> bool | None:
+    """Is the day printed before the month in this statement? None: cannot tell.
+
+    All numeric dates of one statement use the same order, so together they can settle
+    what one alone cannot ("12/01/2021"):
+
+    1. a number above 12 can only be a day ("11/18/2021"); a misread date can
+       contradict the others, so the majority decides;
+    2. otherwise the order in which the table is sorted by date, if only one is. Dates
+       without a year are not used here: December to January looks unsorted.
+    """
+    dates = [d for v in values if not _is_blank(v) and (d := _numeric_date(_date_text(v)))]
+    day_first = sum(a > 12 >= b for a, b, _ in dates)
+    month_first = sum(b > 12 >= a for a, b, _ in dates)
+    if day_first != month_first:
+        return day_first > month_first
+    if day_first or any(year is None for *_, year in dates):
+        return None
+    as_day_first = _is_sorted([(y, b, a) for a, b, y in dates])
+    as_month_first = _is_sorted([(y, a, b) for a, b, y in dates])
+    return as_day_first if as_day_first != as_month_first else None
+
+
+def _is_sorted(keys: list) -> bool:
+    return keys == sorted(keys) or keys == sorted(keys, reverse=True)
+
+
+def parse_date(value: object, *, dayfirst: bool | None = True) -> PartialDate | None:
+    """The printed date, or None when unreadable or not in the calendar ("31 Feb").
+
+    With `dayfirst=None` (order unknown) a date that depends on the order is None too.
+    """
+    if dayfirst is None and has_ambiguous_order(value):
+        return None
+    text = normalize_date(value, dayfirst=dayfirst is not False)
     try:
         return PartialDate.parse(text) if text else None
     except ValueError:

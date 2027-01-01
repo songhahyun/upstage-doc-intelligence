@@ -19,7 +19,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from docflow.domain.bank_statement import Transaction, infer_row_type
-from docflow.domain.parsing import is_empty_amount, parse_amount, parse_date
+from docflow.domain.parsing import detect_dayfirst, is_empty_amount, parse_amount, parse_date
 
 
 def _is_blank(value: object) -> bool:
@@ -57,9 +57,10 @@ def prepare_rows(
 
 def to_transactions(rows: list[dict]) -> list[Transaction]:
     """Typed rows for the arithmetic checks; unreadable values become None (rule 4 flags them)."""
+    dayfirst = detect_dayfirst(row.get("date") for row in rows)
     return [
         Transaction(
-            date=parse_date(row.get("date")),
+            date=parse_date(row.get("date"), dayfirst=dayfirst),
             description=str(row.get("description") or ""),
             debit=parse_amount(row.get("debit")),
             credit=parse_amount(row.get("credit")),

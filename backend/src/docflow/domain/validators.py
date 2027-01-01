@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
-from docflow.domain.parsing import is_empty_amount, normalize_amount, parse_date
+from docflow.domain.parsing import (
+    detect_dayfirst,
+    has_ambiguous_order,
+    is_empty_amount,
+    normalize_amount,
+    parse_date,
+)
 
 ZERO = Decimal(0)
 
@@ -205,6 +211,7 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
     for name in _AMOUNT_FIELDS:
         if problem := _amount_problem(name, fields.get(name)):
             problems[name] = problem
+    dayfirst = detect_dayfirst(row.get("date") for row in rows)
     for i, row in enumerate(rows):
         for col in _ROW_AMOUNTS:
             if problem := _amount_problem(col, row.get(col)):
@@ -214,7 +221,10 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
             row.get("row_type", "transaction") == "transaction"  # "Balance B/F", "End"
             and not row.get("date_carried")
             and not _blank(date)
-            and parse_date(date) is None
+            and parse_date(date, dayfirst=dayfirst) is None
         ):
-            problems[f"transactions[{i}].date"] = "date not readable"
+            unclear = dayfirst is None and has_ambiguous_order(date)
+            problems[f"transactions[{i}].date"] = (
+                "day and month order unclear" if unclear else "date not readable"
+            )
     return problems

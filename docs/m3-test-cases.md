@@ -13,25 +13,27 @@ Fixtures in `backend/tests/fixtures/upstage/` are two recorded statements with n
 
 | | |
 |---|---|
-| Run at | 2027-01-01 12:22:54 – 12:23:12 (UTC+09:00) |
-| Code | `c156396` plus the row type and newest-first changes (not committed yet) |
+| Run at | 2027-01-01 12:28:57 – 12:29:14 (UTC+09:00) |
+| Code | `d01623c` plus the date fix and the X6 test fix (not committed yet) |
 | Cases (sections 1–4) | **Pass 33 / 33 (100.0%) · Fail 0 / 33 (0.0%)** |
-| Automated tests | 105 of 105 passed |
+| Automated tests | 106 of 106 passed |
 
 A case passes only if every automated test behind it passes. Section 5, the manual check with the real API, has its own results: 3 of 4 passed.
+
+X6 failed in some runs on 2027-01-01 because of its test setup (several app instances closed a shared HTTP client). It now starts the app once and passed 12 repeated runs.
 
 Previous run: 2026-12-29 16:27:45 – 16:28:18 (UTC+09:00), `b3ceabf`, 32 of 33 cases passed; X10 failed because of its test setup ([details](#x10-fixed-test-setup)).
 
 ## 1. Gate rules (`test_gate.py`)
 
-**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 52 of 52 automated tests passed.
+**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 53 of 53 automated tests passed.
 
 | ID | Rule | Must be reviewed | Must not be reviewed | Result |
 |---|---|---|---|---|
 | G1 | IE confidence | `low` on a value | `low` on an empty optional value | Pass |
 | G2 | OCR confidence | 0.899 with `τ_ocr` 0.90 | exactly 0.90 | Pass |
 | G3 | Grounding | value differs from the OCR text; no location; no OCR words there | same amount in another format; carried-down date | Pass |
-| G4 | Format | name without letters, account number without digits, two amounts in one field, negative deposit, `31 Feb` | empty value; negative balance | Pass |
+| G4 | Format | name without letters, account number without digits, two amounts in one field, negative deposit, `31 Feb`, numeric dates whose day and month order is unclear | empty value; negative balance; `11/18/2021`, `29-Nov-2017` | Pass |
 | G5 | Required fields | empty owner, account number or balance; masked account number (`XXXXXXXX1284`); balance `-` | empty `deposit_amount` or `bank_name` | Pass |
 | G6 | Running balance | credit read as a debit; statement balance differs from the last row | newest-first order; rows without balances (skipped) | Pass |
 | G7 | Deposit total | total differs from the credits; total above 0 with no credit | no total printed (skipped); total 0 with no credit | Pass |
@@ -142,7 +144,7 @@ Information Extract answered `429` to the first two attempts for `e48345c0`; the
 
 What to improve, from these results:
 
-1. **Dates (a parser gap, not a strict rule).** `11/18/2021` (month first) and `29-Nov-2017` are not understood: 21 of the 80 flagged values. Month-first dates also hide an error: `12/01/2021` is read as 12 January and passes. The order should be decided per statement.
+1. **Dates (fixed 2027-01-01).** `11/18/2021` (month first) and `29-Nov-2017` were not understood: 21 of the 80 flagged values. Month-first dates also hid an error: `12/01/2021` was read as 12 January and passed. The order is now decided per statement, and a date whose order stays unclear is reviewed.
 2. **Partial statements.** Skip the closing-balance and deposit-total checks when the page is one of several ("Page 1 of 4"). This alone would auto-approve `e48345c0`.
 3. **Newest-first statements (fixed 2027-01-01).** IE labeled a row with a debit `closing`, and rule 8 assumed oldest first: 10 false flags on `f0bf7427`. A row with a debit or credit is now always a transaction, and on a newest-first statement rule 8 looks for transactions above the closing row instead of below it.
 4. **Do not relax the running-balance check on these results.** Apart from the mislabeled row of `f0bf7427` and the partial pages in item 2, the mismatches checked by hand (`d1243862`, `eb2c4fab`, `4f5e611a`) are printed that way in the image.

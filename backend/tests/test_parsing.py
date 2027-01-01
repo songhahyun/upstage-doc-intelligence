@@ -4,11 +4,13 @@ import pytest
 
 from docflow.domain.parsing import (
     amounts_equal,
+    detect_dayfirst,
     normalize_account,
     normalize_amount,
     normalize_date,
     normalize_name,
     normalize_text,
+    parse_date,
     similarity,
 )
 
@@ -57,6 +59,14 @@ def test_amounts_equal_ignores_format_and_scale():
         ("03/07/1978", "1978-07-03"),
         ("1 Sept.", "--09-01"),
         ("--09-01", "--09-01"),
+        ("29-Nov-2017", "2017-11-29"),
+        ("01-JAN-2018", "2018-01-01"),
+        ("16/Mar/2017", "2017-03-16"),
+        ("10/05", "--05-10"),
+        ("Saturday, August 04, 2018 4:10 AM", "2018-08-04"),
+        ("07-Mav-2018", None),  # misread month
+        ("Jan 2018", None),  # not 20 January 2018
+        ("12.50", None),  # an amount
     ],
 )
 def test_normalize_date(printed, expected):
@@ -116,3 +126,30 @@ def test_amounts_equal_tells_empty_from_unparseable():
     assert not amounts_equal("90000000", "€90,000,000, €510,201,000")
     assert not amounts_equal("Banking", "Banking")
     assert amounts_equal("€ 90,000,000", "90000000")
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected"),
+    [
+        (["11/18/2021", "12/01/2021"], False),  # 18 can only be a day
+        (["03/03/21", "26/03/21"], True),
+        (["10/05", "10/17"], False),
+        (["11/18/2021", "11/19/2021", "21/12/2021"], False),  # one misread date
+        (["11/18/2021", "18/11/2021"], None),  # contradiction
+        (["11/02/2021", "12/01/2021", "12/03/2021"], False),  # sorted only as month first
+        (["12/03/2021", "12/01/2021", "11/02/2021"], False),  # newest first
+        (["03/05/2018", "02/05/2018", "01/05/2018"], None),  # sorted either way
+        (["12/01", "12/03", "01/05"], None),  # no year: may run from December to January
+        (["12/01/2021"], None),
+        (["1 Jan 24", "", None, "Balance B/F"], None),
+    ],
+)
+def test_detect_dayfirst(dates, expected):
+    assert detect_dayfirst(dates) is expected
+
+
+def test_parse_date_with_unknown_order():
+    assert parse_date("12/01/2021", dayfirst=None) is None
+    assert str(parse_date("12/12/2021", dayfirst=None)) == "2021-12-12"  # same either way
+    assert str(parse_date("12 Jan 2021", dayfirst=None)) == "2021-01-12"
+    assert str(parse_date("12/01/2021", dayfirst=False)) == "2021-12-01"

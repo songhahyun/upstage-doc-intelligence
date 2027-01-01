@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from docflow.domain.parsing import normalize_amount
-from docflow.domain.statement_rows import prepare_rows
+from docflow.domain.statement_rows import prepare_rows, to_transactions
 
 
 def amount(value):
@@ -74,3 +74,12 @@ def test_input_rows_are_not_modified():
     original = [row("", "Received", credit="1", balance="1")]
     prepare_rows(original, amount)
     assert "row_type" not in original[0]
+
+
+def test_numeric_dates_use_the_order_of_the_whole_statement():
+    def dates(*printed: str) -> list[str]:
+        return [str(t.date) for t in to_transactions([row(d, "x", debit="1") for d in printed])]
+
+    assert dates("11/18/2021", "12/01/2021") == ["2021-11-18", "2021-12-01"]
+    assert dates("26/03/21", "01/04/21") == ["2021-03-26", "2021-04-01"]
+    assert dates("03/05/2018", "02/05/2018") == ["None", "None"]  # not guessed

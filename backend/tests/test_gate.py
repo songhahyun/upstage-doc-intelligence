@@ -329,3 +329,18 @@ def test_newest_first_transaction_above_the_closing_row_is_reviewed():
         s.fields["balance"] = "1,200.00"
 
     assert check(change) == {"transactions[0].description": ["row_structure"]}
+
+
+def test_numeric_dates_are_read_in_the_statement_order():
+    def dates(first: str, second: str) -> dict[str, list[str]]:
+        def change(s: Statement) -> None:
+            s.rows[1]["date"], s.rows[2]["date"] = first, second
+
+        return check(change)
+
+    assert dates("11/18/2021", "12/01/2021") == {}
+    assert dates("29-Nov-2017", "02-Jan-2018") == {}
+    unclear = ["invalid_format"]
+    assert dates("01/05/2018", "02/05/2018") == {
+        "transactions[1].date": unclear, "transactions[2].date": unclear,
+    }

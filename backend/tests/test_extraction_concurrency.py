@@ -155,17 +155,17 @@ def test_rate_limit_errors_fail_the_document_after_all_attempts(client, upstage)
     assert upstage.routes["extract"].call_count == 3
 
 
-def test_simultaneous_retries_extract_once(app, client, upstage):
+def test_simultaneous_retries_extract_once(client, upstage):
     upstage.routes["extract"].mock(return_value=httpx.Response(400))
     _, [doc_id] = upload(client, 1)
     upstage.routes["extract"].mock(return_value=recorded("extract_consistent"))
     before = upstage.routes["extract"].call_count
     barrier, codes = threading.Barrier(3), []
 
+    # One running app: leaving a second TestClient would close the shared HTTP client.
     def retry() -> None:
-        with TestClient(app) as c:
-            barrier.wait()
-            codes.append(c.post(f"/api/documents/{doc_id}/retry").status_code)
+        barrier.wait()
+        codes.append(client.post(f"/api/documents/{doc_id}/retry").status_code)
 
     threads = [threading.Thread(target=retry) for _ in range(3)]
     for t in threads:
