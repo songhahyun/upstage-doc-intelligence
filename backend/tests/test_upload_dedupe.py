@@ -5,6 +5,8 @@ import os
 import threading
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from docflow.pipeline.intake import IncomingFile, clean_filename, ingest_files
 from docflow.pipeline.states import DocumentStatus as S
 from docflow.storage.models import ApiCall, Batch, Document
@@ -163,16 +165,21 @@ def test_same_file_twice_in_one_request(client):
     assert docs[1]["duplicate"]["matched_document_id"] == docs[0]["id"]
 
 
-def test_failed_original_may_be_reprocessed(client, app):
+@pytest.mark.parametrize("age", [timedelta(0), timedelta(days=2)])
+def test_failed_original_may_be_reprocessed(client, app, upstage, age):
     batch = new_batch(client)
     original_id = upload(client, batch, ("a.png", png("a"))).json()["documents"][0]["id"]
     with db(app) as session:
-        session.get(Document, original_id).status = S.FAILED
+        original = session.get(Document, original_id)
+        original.status = S.FAILED
+        original.blob_expires_at -= age
         session.commit()
+    calls = upstage.routes["classify"].call_count
 
     retry = upload(client, batch, ("a.png", png("a"))).json()["documents"][0]
     assert retry["status"] == S.UPLOADED
     assert retry["duplicate"] is None
+    assert upstage.routes["classify"].call_count == calls + 1  # really processed again
 
 
 def test_duplicate_of_a_duplicate_points_at_the_original(client):

@@ -110,16 +110,16 @@ Transitions are enforced in `pipeline/states.py`.
 
 Column types, keys and relationships of the implemented tables are in [database.md](database.md).
 
-PII rule: **raw owner name and raw account number never reach the database or logs.** Raw extraction output lives in the temporary blob store (same TTL as the image) and is deleted when the document reaches a terminal state.
+PII rule: **raw owner name and raw account number never reach the database or logs.** Raw extraction output lives in the temporary blob store next to the image; how long both are kept is in F6 (Retention).
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `batches` | `id`, `created_at`, `name` | one upload session |
-| `documents` | `id`, `batch_id`, `filename`, `file_sha256` (indexed), `status`, `failed_stage`, `cls_label_model`, `cls_confidence`, `cls_label_final`, `cls_label_source` (`model`/`human`), `account_id` (nullable), `duplicate_kind` (nullable: `file`/`content_full`/`content_partial`), `duplicate_of_document_id` (nullable), `rows_inserted`, `rows_skipped_duplicate`, `blob_path`, `blob_expires_at`, `error_code`, `created_at`, `updated_at` | duplicate documents are kept as rows so reports can count them |
+| `documents` | `id`, `batch_id`, `filename`, `file_sha256` (indexed), `status`, `failed_stage`, `cls_label_model`, `cls_confidence`, `cls_label_final`, `cls_label_source` (`model`/`human`), `account_id` (nullable), `duplicate_kind` (nullable: `file`/`content_full`/`content_partial`/`content_possible`), `duplicate_of_document_id` (nullable), `rows_inserted`, `rows_skipped_duplicate`, `blob_path`, `blob_expires_at`, `error_code`, `created_at`, `updated_at` | duplicate documents are kept as rows so reports can count them |
 | `extracted_fields` | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | PII fields store the **masked** value only |
 | `review_tasks` | `id`, `document_id`, `type` (`classification`/`extraction`), `status` (`pending`/`resolved`/`discarded`), `reasons_json`, `created_at`, `resolved_at` | one open task per document and type |
 | `accounts` | `id`, `account_key` (UNIQUE), `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | `account_key` = HMAC of normalized account number (F6) |
-| `transactions` | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit` (NOT NULL, default 0), `credit` (NOT NULL, default 0), `balance` (nullable), `row_index`, `txn_fingerprint`; **UNIQUE(`account_id`, `txn_fingerprint`)** | fingerprint instead of a raw multi-column unique key, because SQL treats NULLs as distinct and would let duplicates through |
+| `transactions` | `id`, `account_id` (nullable), `document_id`, `txn_date`, `description`, `debit` (NOT NULL, default 0), `credit` (NOT NULL, default 0), `balance` (nullable), `row_index`, `txn_fingerprint`; **UNIQUE(`account_id`, `txn_fingerprint`)**; **UNIQUE(`document_id`, `row_index`)** | `account_id` is null when the statement has no usable account number (F7); fingerprint instead of a raw multi-column unique key, because SQL treats NULLs as distinct and would let duplicates through |
 | `api_calls` | `id`, `document_id`, `batch_id`, `provider`, `endpoint`, `mode`, `attempt`, `status`, `http_status`, `latency_ms`, `pages_billed`, `input_tokens`, `output_tokens`, `est_cost_usd`, `est_cost_usd_max`, `pricing_version`, `created_at` | one row per attempt, including retries and failures |
 | `processing_events` | `id`, `document_id`, `stage`, `status`, `started_at`, `finished_at`, `duration_ms`, `detail_json` | stage-level timing (machine time only) |
 
@@ -139,7 +139,10 @@ PII rule: **raw owner name and raw account number never reach the database or lo
    - *Preliminary check* after extraction: compute the `account_key` and transaction fingerprints from the extracted values and compare with stored transactions. Result is advisory (the account number may still be corrected in review).
    - *Authoritative check* at persist (F7): `INSERT ... ON CONFLICT DO NOTHING` on `UNIQUE(account_id, txn_fingerprint)`. Inserted vs. skipped counts are written to the document.
    - Classification: all rows existing → `content_full`; some → `content_partial`.
-4. A reviewer can **discard** a `content_full` duplicate during extraction review (`DISCARDED_DUPLICATE`).
+   - *Without a usable account number* there is no `account_key`, so a duplicate cannot be proven: two people can have the same transactions. If every transaction matches those of one stored document, the kind is `content_possible`. It only warns, and the reviewer decides (F7).
+4. A reviewer can **discard** a `content_full` or `content_possible` (M5) duplicate during extraction review (`DISCARDED_DUPLICATE`).
+
+A `FAILED` document is never matched, whatever its age: uploading the file again creates a new document that is processed from the start, with API calls. **Retry** on the failed document instead resumes at the failed stage.
 
 **Upload response contract.**
 
@@ -179,6 +182,7 @@ Content duplicates are detected later; the same `duplicate` object is returned b
 |---|---|---|---|
 | File duplicate | toast on upload + persistent banner on the document row | “`{filename}` was already uploaded on {date} (batch {id}). It was skipped, so no API cost was incurred.” | View original · Dismiss |
 | Content duplicate, all rows exist | banner on the review page and the document row | “All {total} transactions in this statement already exist for this account. Nothing new will be added.” | Discard document · Continue anyway |
+| Possible duplicate, no account number (M5) | banner on the review page | “All {total} transactions also appear in `{filename}`. This statement has no account number, so check whether it is the same one.” | Discard document · Continue anyway |
 | Content duplicate, partial | banner on the review page and the document row | “{existing} of {total} transactions already exist. Only {new} new rows will be added.” | Continue |
 
 Alerts use `role="alert"`, remain visible until dismissed, and are counted in the batch report.
@@ -231,12 +235,13 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 |---|---|---|---|
 | `owner_name` | string | yes | yes |
 | `account_number` | string (the statement owner's own account) | yes | yes |
+| `opening_balance` | decimal: the balance at the start of the period, from a printed summary; only used to check the first transactions (F4 rule 6) | no | no |
 | `balance` | decimal (printed statement balance) | no | yes |
 | `deposit_amount` | decimal: the **printed total of deposits for the period** (for example `Payments In`); review if it differs from the sum of `credit` | no | no |
 | `bank_name` | string | no | no (stored on `accounts`; not part of the account key) |
 | `transactions[]` | `row_type` (`opening` / `transaction` / `closing`), `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
 
-Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. Our code sets the final `row_type`, in this order: (1) a row whose `debit` or `credit` is not empty and not zero is a `transaction`, even if the amount is unreadable; (2) otherwise a known label ("Opening Balance", "Balance B/F", "Closing Balance", …) makes it `opening` or `closing`; (3) otherwise IE's `row_type` is used, or `transaction` if IE gave none. When our rules overrule IE, its confidence for that `row_type` is dropped. The schema keeps document-level fields flat: IE allows no object at the first level.
+Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. Opening and closing balance rows that are printed **inside the transaction table** are kept in `transactions[]` with a `row_type`, and only `transaction` rows are persisted. The schema tells IE not to make rows from a summary. If it still does, our code drops the row when its balance is printed outside the balance column or more than 4 lines away from the transactions (`domain/balance_rows.py`). Responses recorded before `opening_balance` existed keep all their rows, because the review data refers to row numbers. Our code sets the final `row_type`, in this order: (1) a row whose `debit` or `credit` is not empty and not zero is a `transaction`, even if the amount is unreadable; (2) otherwise a known label ("Opening Balance", "Balance B/F", "Closing Balance", …) makes it `opening` or `closing`; (3) otherwise IE's `row_type` is used, or `transaction` if IE gave none. When our rules overrule IE, its confidence for that `row_type` is dropped. The schema keeps document-level fields flat: IE allows no object at the first level.
 
 **Behavior.**
 
@@ -267,20 +272,22 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 | 3 | Grounding | Conditional | the value is not empty and was read from the page (not a carried-down date or a `row_type`) |
 | 4 | Format | Conditional | the value is not empty |
 | 5 | Required fields | Required | always |
-| 6 | Running balance | Conditional | consecutive rows both have a balance; the closing check needs the statement `balance` and a last-row balance |
+| 6 | Running balance | Conditional | a balance is printed on the row, and an earlier balance or `opening_balance` is known; the closing check needs the statement `balance`, and a closing row or a balance after the last transaction |
 | 7 | Deposit total | Conditional | `deposit_amount` is present and readable as an amount |
 | 8 | Row structure | Required | always, on every row of `transactions[]` |
+| 9 | Row alignment | Conditional | at least 4 transaction rows have located values, and not more than half of them look misaligned (then the layout is like that) |
 
 1. **IE confidence:** `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
 2. **OCR confidence:** the lowest matched OCR word confidence is `< τ_ocr`.
 3. **Grounding mismatch:** the extracted value does not match the OCR text inside its bounding box (after normalization). A non-empty value with no location, or with no OCR words at its location, cannot be checked and is reviewed.
 4. **Format validation failure:** account number format, amount parseable and non-negative (a balance may be negative), valid date, non-empty name. A masked account number (runs of `•`, `*` or `X`) counts as missing, so it is reviewed and never becomes an account key. Numeric dates (`12/01/2021`) are read day first or month first **per statement**: a number above 12 anywhere in the date column settles it, otherwise the order in which the table is sorted by date. If neither does, the affected dates are reviewed, not guessed.
 5. **Required field missing:** `owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked.
-6. **Running-balance mismatch:** for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+6. **Running-balance mismatch:** every printed balance must equal the balance printed before it, plus the credits and minus the debits since then (tolerance 0.01). Rows without a balance are included in that sum, because many statements print the balance only once a day. A `closing` row must equal the balance after the last transaction. The check starts from the `opening` row; without one it starts from `opening_balance`, and without both from the first printed balance, so the first transaction is not checked. Our code never adds rows. The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The statement `balance` must equal the `closing` row, or the balance after the last transaction; one of the two is enough. If the closing row itself does not add up, only that row is flagged. Without a closing row, `balance` is flagged. This is expected on page 1 of a longer statement, where the end balance includes transactions that are not on the page.
 7. **Deposit-total mismatch:** `deposit_amount` must equal the sum of `credit` over the `transaction` rows (tolerance 0.01); a mismatch flags `deposit_amount`. A total above 0 with no extracted credit is also a mismatch, because the credits were probably missed. When `deposit_amount` is empty the rule is skipped, and the field is never filled with the computed sum. Rule 6 does not use `deposit_amount`, so it cannot catch a wrong total.
-8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row below the `closing` row, or above it when the statement is newest-first. It counts as newest-first only if rule 6 picks the reversed order and more than half of the balances it checks add up that way; otherwise the rows are taken as oldest-first.
+8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row below the `closing` row, or above it when the statement is newest-first; a `transaction` row with an amount but no description, when other rows have one (descriptions read one line off); a `transaction` row with both a debit and a credit (two rows read as one). Rule 6 cannot see the last two, because the sum stays the same. A statement counts as newest-first only if rule 6 picks the reversed order and more than half of the balances it checks add up that way; otherwise the rows are taken as oldest-first.
+9. **Row alignment:** the description and the amounts of a `transaction` row must be printed on the same line, judged by their word boxes. IE reads each word at the right place but can join words of neighboring lines into one row; rules 6 and 8 miss this when the amounts are right and no cell is empty. A description may span several lines, with the amount next to any of them or between them. The tilt of a photo is measured from all rows and removed first. Like rules 1–3 it is about how the page was read, so it is not re-run on a reviewer's values.
 
-A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons: one code per rule (`GateFlag` in `domain/enums.py`), and each flagged value keeps its own codes in `extracted_fields`.
+A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons: one code per rule (`GateFlag` in `domain/enums.py`), and each flagged value keeps its own codes in `extracted_fields`. For rules 6 and 7 the detail gives the computed value and the difference (value minus computed), for example `expected 751,548.72, difference -31,600.00`.
 
 **Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.90`.
 
@@ -296,19 +303,25 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Goal.** Let a person resolve exactly the items the system is unsure about, with minimal effort.
 
-**Review queue.** `GET /api/review/tasks?type=&status=&batch_id=` lists tasks; the UI filters by type.
+**Review queue.** `GET /api/review/tasks?type=&status=&batch_id=` lists tasks; the UI filters by type and shows how many days each task has been waiting. A task waits without a time limit: `BLOB_TTL_HOURS` does not apply to a document in `CLASSIFICATION_REVIEW` or `EXTRACTION_REVIEW`.
 
 **Classification review page.** Image on the left, the four labels (plus "None of these") as buttons on the right, model label + confidence + review reasons displayed; keys 1–5 pick a label. Selecting a label resolves the task (`POST /api/review/tasks/{id}/classification {label}`) and opens the next pending classification task. A second decision on a closed task returns 409.
 
 **Extraction review page.**
 
-- Left: the original image with **word-level highlights** for items with `needs_review`, colored by reason; clicking a field scrolls/zooms to its box.
+- Left: the original image with **word-level highlights** for items that need review, colored by kind of reason (invalid or missing, does not add up, row may be misread, reading unsure); selecting a field scrolls/zooms to its box, and clicking a box selects its field. The mouse wheel zooms at the pointer (50–600%) and dragging moves the page.
 - Right: editable form for document-level fields; below it a **transaction table** where low-confidence or mismatching cells are highlighted per cell (fallback: per row if cell locations are unavailable).
-- Each field shows the model value, confidence badges, and the reasons.
-- Duplicate banner (F1) is shown at the top when a preliminary duplicate was found.
-- Actions: **Confirm** (`POST /api/review/tasks/{id}/extraction`, body = full corrected values + `confirm: true`) and **Discard** (content-duplicate only).
-- The server re-runs F4 validators on submitted values; the reviewer cannot confirm values that fail format validation.
-- Edited fields set `human_edited = true`; these feed the field correction rate (F9).
+- A value the reviewer changed turns gray and shows “Edited · Restore” instead of the confidences, which are about the model's value. If a rule still fails on the new value, it keeps the color of that reason.
+- Each field shows the model value, confidence badges, and the reasons. Each transaction cell shows the same two confidences (Information Extract and OCR) in small type under its value; selecting a marked or edited cell opens a small box next to it with the reasons and the model value (closed with Esc or by leaving the cell).
+- Rows can be removed (a footer read as a row), restored and added. An empty date means "the same as the row above".
+- When the day and month order of the dates is unclear (rule 4), the reviewer picks it once for the whole statement.
+- Duplicate banner (F1) is shown at the top when a preliminary duplicate was found (M5, with the detection).
+- Actions, all `POST /api/review/tasks/{id}/extraction`: `{"action": "check", "values"}` validates without saving and runs after every edit; `{"action": "confirm", "values"}` takes the full corrected values; `{"action": "discard"}` is allowed for a `content_full` duplicate only (from M5 also `content_possible`).
+- The server re-runs rules 4–8 of F4 on submitted values (rules 1–3 and 9 are about how the page was read). The reviewer cannot confirm values that fail format validation (rule 4). The other rules only warn, because some statements really print such values.
+- Edited fields set `human_edited = true`; these feed the field correction rate (F9). The gate's flags are kept.
+- Confirmed values go to the temporary blob store (`extractions/<document_id>.confirmed.json`) for F7; the database gets the masked display values only.
+- Unsaved edits are kept in the browser tab (`sessionStorage`) until the task is decided.
+- The values can be reviewed and confirmed at any time. Only if the raw extraction file is missing can the task no longer be confirmed.
 
 **Acceptance criteria.** Reviewer can resolve a task using only keyboard and mouse; confirmed values replace model values before persistence; resolved tasks disappear from the pending queue; refresh does not lose state.
 
@@ -325,7 +338,16 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 - This is a **keyed one-way hash**, not encryption: it is a pseudonymous join key and the raw number cannot be recovered from the database.
 - `hmac_key_version` is stored per account to allow rotation (re-keying requires the raw number, so rotation applies to new data only; documented limitation).
 - No PII in logs; the Solar prompt contains aggregate numbers only.
-- Raw values and images are deleted by TTL or on terminal state (F7/F8 blob store).
+- **Retention of raw values and images** (temporary blob store):
+
+  | Document | Kept |
+  |---|---|
+  | waiting for a review | until a person decides, without a time limit |
+  | `AUTO_APPROVED`, `CONFIRMED` | until it is stored (F7) |
+  | `STORED`, `DISCARDED_DUPLICATE` | deleted at once (M5) |
+  | `FAILED`, `DONE_UNSUPPORTED` | no longer served after `BLOB_TTL_HOURS`; the files stay on disk, and a retry can still use them |
+
+  > **Note: no time-based deletion.** Files are not deleted by age. This is deliberate, because a reviewer may come back after days, but it means that unmasked names and account numbers of unreviewed, failed and unsupported documents stay on disk indefinitely. The queue shows the days waited so that old tasks are noticed. Before real personal data is processed, decide on a maximum retention, a cleanup job, and what happens to a task whose files it removes.
 - Production note (ADR): a real system would use envelope encryption with a KMS and/or tokenization for stored PII; this project minimizes retention instead.
 
 **Acceptance criteria.** Key is stable across formatting differences and changes with the secret; empty input raises; masks are deterministic; a test scans DB rows and log output for raw values after an end-to-end run.
@@ -336,13 +358,18 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Goal.** Store confirmed data safely and make re-runs harmless.
 
-- Upsert `accounts` by `account_key`.
+- Upsert `accounts` by `account_key`, when the confirmed account number is usable.
 - Insert `transactions` with `ON CONFLICT DO NOTHING` on `(account_id, txn_fingerprint)`. Fingerprint = SHA-256 of `date | normalized description | debit | credit | balance`, where description is case-folded with collapsed whitespace and `None` debit/credit equals `0`. Including the running balance keeps two legitimate identical same-day purchases distinct.
+- **No usable account number** (empty or masked; always reviewed first, F4 rule 5): the statement is stored as well.
+  - No `accounts` row is created, and `account_id` stays null on the document and its transactions. The masked owner and bank name remain in `extracted_fields`.
+  - SQL treats nulls as distinct, so `UNIQUE(account_id, txn_fingerprint)` does not stop duplicates here. `UNIQUE(document_id, row_index)` makes re-running the same document harmless; `row_index` is the position in the confirmed rows.
+  - The same statement as a different image is not blocked automatically. The preliminary check compares its fingerprints with each stored document, with or without an account. If all match one document, it is `content_possible`, and the reviewer discards it or stores it anyway.
+  - The same file is still caught by its hash (F1 level 1).
 - Write `rows_inserted` / `rows_skipped_duplicate` and the final `duplicate_kind` to the document.
 - Persist and status change happen in one DB transaction; a failure leaves the document in `FAILED` with `failed_stage = persist`.
-- Delete the raw blob and image when the document becomes terminal (or on TTL expiry via a periodic cleanup).
+- Delete the raw blob and image when the document becomes `STORED` or `DISCARDED_DUPLICATE`. There is no deletion by age (F6, Retention). The persist step reads the blobs whatever their age.
 
-**Acceptance criteria.** Persisting the same confirmed result twice inserts 0 rows the second time; counts are correct; blob is removed after `STORED`.
+**Acceptance criteria.** Persisting the same confirmed result twice inserts 0 rows the second time, with and without an account number; a statement without one is stored with `account_id` null; counts are correct; blob is removed after `STORED`.
 
 **Depends on.** F5, F6. **Used by.** F1 (authoritative duplicate check), F9.
 
@@ -417,7 +444,7 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | GET | `/api/review/tasks` | review queue (F5) |
 | GET | `/api/review/tasks/{id}` | task detail with fields, boxes, reasons |
 | POST | `/api/review/tasks/{id}/classification` | resolve classification review |
-| POST | `/api/review/tasks/{id}/extraction` | confirm or discard extraction review |
+| POST | `/api/review/tasks/{id}/extraction` | check, confirm or discard extraction review |
 | GET | `/api/batches/{id}/report` | metrics + cost (F9) |
 | POST | `/api/batches/{id}/report/narrative` | (re)generate Solar narrative |
 
@@ -454,7 +481,7 @@ Target: a public demo on a PaaS such as Render (milestone M9). Such platforms gi
 |---|---|
 | Database | Managed Postgres through `DATABASE_URL` (the schema is Postgres-compatible; add a Postgres driver). Losing the database would lose the duplicate history, stored transactions and cost records. |
 | Schema changes | `create_all` creates missing tables but never alters existing ones, so a persistent database needs migrations (Alembic) before the first deploy. |
-| Images and raw extraction output | An S3-compatible implementation of `BlobStore` (for example S3 or Cloudflare R2), selected by configuration; TTL expiry by a bucket lifecycle rule or the periodic cleanup (F7). |
+| Images and raw extraction output | An S3-compatible implementation of `BlobStore` (for example S3 or Cloudflare R2), selected by configuration. Do not use a bucket lifecycle rule that deletes by age: it would remove documents that still wait for a review (F6, Retention). |
 | Frontend | Static build (`vite build`). The client calls relative `/api` paths, so the API must be same-origin: a rewrite rule on the static site or serving the build from FastAPI. |
 | Secrets | `UPSTAGE_API_KEY`, `HMAC_SECRET` as platform environment variables, never in the image. `HMAC_SECRET` must stay the same across deploys: a new secret gives the same account a new key (F6). |
 | Health check | `GET /api/health`. |
@@ -475,8 +502,8 @@ Target: a public demo on a PaaS such as Render (milestone M9). Such platforms gi
 | M1 | Skeleton, upload, dedupe | F1 (file level) | Batch upload works; duplicate file alert end-to-end with no API call |
 | M2 | Classification and review | F2, F5 (classification) | Low-confidence documents reach the queue and resume after labeling |
 | M3 | Extraction and gate | F3, F4 | Fixture-based extraction and all gate rules tested |
-| M4 | Extraction review UI | F5 (extraction) | Highlights, edit, confirm, discard working on real samples |
-| M5 | Persistence, masking, content dedupe | F6, F7, F1 (content level) | Re-upload adds zero rows; privacy scan test passes |
+| M4 | Extraction review UI | F5 (extraction) | Highlights, edit and confirm working on real samples; discard working on test data |
+| M5 | Persistence, masking, content dedupe | F6, F7, F1 (content level) | Re-upload adds zero rows when the account number is known; statements without one are stored, with a warning for a possible duplicate; privacy scan test passes; duplicate banner and discard working on real samples |
 | M6 | Usage and cost | F8 | `api_calls` complete; cost totals verified against hand calculation |
 | M7 | Report and dashboard | F9 | Metrics, charts, Solar narrative with graceful fallback |
 | M8 | Evals and polish | — | Threshold sweep results in README, demo GIF, limitations section |
@@ -487,6 +514,8 @@ Target: a public demo on a PaaS such as Render (milestone M9). Such platforms gi
 ## 7. Risks and limitations
 
 - **Transaction descriptions may contain personal names** (counterparties). v1 stores them as extracted; an optional regex/NER masking pass is a documented extension.
+- **Raw personal data has no maximum retention.** Images and unmasked values of unreviewed, failed and unsupported documents stay on disk until someone deletes them (F6, Retention).
+- **Statements without an account number** can be stored twice if a reviewer continues past the warning (F7).
 - **No authentication:** anyone with network access to the app can see all batches. Acceptable for a demo; stated in the README.
 - **Cost is an estimate** until a billing source is available; Standard/Enhanced auto mode can only be bounded as a range if the tier is not reported.
 - **HMAC key rotation** cannot re-key historical accounts (raw numbers are not retained).

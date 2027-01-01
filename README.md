@@ -45,7 +45,7 @@ evals/           evaluation outputs and notes
 
 ## Privacy
 
-Raw owner names and account numbers are never written to the database or logs. Raw extraction output and images are kept in a temporary blob store and deleted when processing finishes or the TTL expires. See design spec F6.
+Raw owner names and account numbers are never written to the database or logs. Raw extraction output and images are kept in a temporary blob store, without a time limit while a document waits for review. Nothing is deleted by age, and deletion after storing arrives with M5. See Retention in design spec F6.
 
 ## Limitations
 

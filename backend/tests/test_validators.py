@@ -39,6 +39,7 @@ def test_corrupted_balance_is_flagged():
     res = reconcile_running_balance(data)
     assert res.order == "as_printed"
     assert 2 in res.mismatches
+    assert res.expected[2] == D(1300)
 
 
 def test_too_few_rows_are_unchecked():
@@ -87,6 +88,70 @@ def test_opening_row_seeds_and_closing_row_is_checked():
 def test_newest_first_statement_with_summary_rows():
     res = reconcile_running_balance(list(reversed(_statement())))
     assert res.order == "reversed" and res.mismatches == []
+
+
+def test_expected_balance_on_a_newest_first_statement():
+    res = reconcile_running_balance(list(reversed(_statement(closing_balance=D(9999)))))
+    assert res.order == "reversed" and res.expected == {0: D(1200)}
+
+
+def _daily():
+    """Balances are printed on the last row of a day only, and not on the last rows at all."""
+    return [
+        Transaction(description="Balance B/F", balance=D("603.84"), row_type="opening"),
+        Transaction(description="a", debit=D("179.99")),
+        Transaction(description="b", debit=D("1.76")),
+        Transaction(description="c", debit=D("6.81"), balance=D("415.28")),
+        Transaction(description="d", credit=D("100.00"), balance=D("515.28")),
+        Transaction(description="e", debit=D("1.66")),
+    ]
+
+
+def test_amounts_without_a_balance_are_carried_to_the_next_one():
+    for statement in (_daily(), list(reversed(_daily()))):
+        res = reconcile_running_balance(statement)
+        assert (res.checked, res.mismatches) == (2, [])
+    wrong = _daily()
+    wrong[2] = wrong[2].model_copy(update={"debit": D("7.76")})  # misread, on a row without one
+    assert reconcile_running_balance(wrong).expected == {3: D("409.28")}
+
+
+def test_statement_balance_equal_to_the_closing_row_is_not_flagged():
+    from docflow.domain.validators import check_closing_balance
+
+    # Page 1 of 4: the end balance includes transactions that are not on this page. The closing
+    # row is flagged, the statement balance that repeats it is not.
+    rows = [*_daily(), Transaction(balance=D("1164.53"), row_type="closing")]
+    assert reconcile_running_balance(rows).expected == {6: D("513.62")}
+    assert check_closing_balance(D("1164.53"), rows).ok is True
+    res = check_closing_balance(D("1146.53"), rows)
+    assert res.ok is False and res.computed == D("1164.53")
+
+
+def test_statement_balance_includes_last_rows_without_a_balance():
+    from docflow.domain.validators import check_closing_balance
+
+    assert check_closing_balance(D("513.62"), _daily()).ok is True
+    newest_first = list(reversed(_daily()))
+    assert check_closing_balance(D("513.62"), newest_first, order="reversed").ok is True
+    assert check_closing_balance(D("515.28"), _daily()).ok is False
+    # No balance to start from: nothing to compare with.
+    assert check_closing_balance(D(1), [Transaction(description="a", debit=D(5))]).ok is None
+
+
+def test_rows_read_one_line_off_or_merged_are_flagged():
+    def row(description="x", debit="", credit="", balance=""):
+        return {"row_type": "transaction", "description": description, "debit": debit,
+                "credit": credit, "balance": balance}
+
+    rows = [row(debit="72.00"), row("", debit="103.00"), row(debit="2.21", credit="600.00")]
+    assert check_rows(rows) == {
+        "transactions[1].description": "amount without a description",
+        "transactions[2].debit": "both a debit and a credit",
+        "transactions[2].credit": "both a debit and a credit",
+    }
+    assert check_rows([row(debit="5.00", credit="0.00"), row(credit="5.00", debit="-")]) == {}
+    assert check_rows([row("", debit="5.00"), row("", credit="5.00")]) == {}  # no such column
 
 
 def test_totals_ignore_summary_rows():
@@ -152,7 +217,7 @@ def test_account_number_format():
 def test_rows_missing_what_their_type_needs():
     rows = [  # eval run third, the bottom of the HSBC statement
         {"row_type": "opening", "description": "Start balance", "balance": "600,201,000"},
-        {"row_type": "transaction", "date": "19 Nov.", "debit": "8,000,000",
+        {"row_type": "transaction", "date": "19 Nov.", "description": "Rent", "debit": "8,000,000",
          "balance": "560,446,579 502,941,139"},
         {"row_type": "closing", "description": "End balance", "balance": ""},
         {"row_type": "transaction", "description": "Correspondence Hsbc bank plc"},

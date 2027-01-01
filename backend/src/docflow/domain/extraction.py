@@ -12,7 +12,9 @@ from typing import Any
 
 from docflow.domain.grounding import Location, OcrWord
 
-STATEMENT_FIELDS = ("owner_name", "account_number", "balance", "deposit_amount", "bank_name")
+STATEMENT_FIELDS = (
+    "owner_name", "account_number", "opening_balance", "balance", "deposit_amount", "bank_name",
+)
 ROW_FIELDS = ("row_type", "date", "description", "debit", "credit", "balance")
 
 

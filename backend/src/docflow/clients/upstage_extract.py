@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from docflow.clients.base import OnAttempt, RateLimiter, UpstageCallError, UpstageHttp
+from docflow.domain.balance_rows import rows_outside_table
 from docflow.domain.extraction import ROW_FIELDS, STATEMENT_FIELDS, ExtractionResult, cell_path
 from docflow.domain.grounding import Location, box_of
 from docflow.domain.parsing import parse_amount
@@ -49,6 +50,11 @@ BANK_STATEMENT_SCHEMA = {
             "otherwise the balance of the closing (end balance) row of the transaction "
             f"table; {AS_PRINTED}",
         ),
+        "opening_balance": _field(
+            "string",
+            "Opening, start or brought-forward balance of the statement period from a "
+            f"printed summary, not from the transaction table; {AS_PRINTED}",
+        ),
         "deposit_amount": _field(
             "string",
             "Total deposits (money in) for the statement period from a printed summary: "
@@ -58,8 +64,10 @@ BANK_STATEMENT_SCHEMA = {
         "transactions": {
             "type": "array",
             "description": (
-                "Every row of the transaction table in printed order, including opening "
-                "(brought forward, start) and closing (end) balance rows. Text below or "
+                "Every row printed in the transaction table, in printed order. Opening "
+                "(brought forward, start) and closing (end) balance rows are included only "
+                "if they are printed inside the table; never make a row from a summary or "
+                "an account overview. Text below or "
                 "beside the table (footer, bank address, sort code, page numbers, notices) "
                 "is not a row"
             ),
@@ -189,10 +197,21 @@ def parse_response(body: dict[str, Any]) -> ExtractionResult:
         locations, confidences = parse_locations(args), parse_confidences(args)
     except (KeyError, IndexError, TypeError, ValueError):
         # Values without evidence: the gate finds no location and sends them to review.
-        locations, confidences = {}, {}
+        args, locations, confidences = {}, {}, {}
+
+    rows = prepare_rows(printed, parse_amount)
+    # Stored responses from before `opening_balance` keep all rows: the review data of their
+    # documents refers to the row numbers.
+    outside = rows_outside_table(rows, locations) if "opening_balance" in content else set()
+    evidence = args.get("transactions") if isinstance(args, dict) else None
+    if outside and isinstance(evidence, list) and len(evidence) == len(printed):
+        keep = [i for i in range(len(printed)) if i not in outside]
+        printed = [printed[i] for i in keep]
+        args = args | {"transactions": [evidence[i] for i in keep]}
+        locations, confidences = parse_locations(args), parse_confidences(args)
+        rows = prepare_rows(printed, parse_amount)
 
     # A date or row type we set ourselves is not the model's, and neither is its confidence.
-    rows = prepare_rows(printed, parse_amount)
     for i, (row, prepared) in enumerate(zip(printed, rows, strict=True)):
         for name in ("date", "row_type"):
             if row[name].strip().lower() != prepared[name].strip().lower():

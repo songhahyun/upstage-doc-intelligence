@@ -52,6 +52,7 @@ class GateFlag(StrEnum):
     BALANCE_MISMATCH = "balance_mismatch"  # rule 6
     DEPOSIT_TOTAL_MISMATCH = "deposit_total_mismatch"  # rule 7
     ROW_STRUCTURE = "row_structure"  # rule 8
+    ROW_MISALIGNED = "row_misaligned"  # rule 9
 
 
 class FieldScope(StrEnum):

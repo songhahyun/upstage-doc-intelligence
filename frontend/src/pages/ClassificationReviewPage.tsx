@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { documentImageUrl, getReviewTask, listReviewTasks, resolveClassification } from "../api/client";
-import { LABEL_CHOICES, labelName, percent, reasonText } from "../api/labels";
+import { LABEL_CHOICES, labelName, percent, reasonText, waitingDays } from "../api/labels";
 import type { ClassificationLabel } from "../api/types";
 import StatusBadge from "../components/StatusBadge";
 import { reviewPath } from "./ReviewQueuePage";
@@ -88,6 +88,12 @@ export default function ClassificationReviewPage() {
               <dd>{cls?.label_model ? labelName(cls.label_model) : "No label (no text found)"}</dd>
               <dt>Confidence</dt>
               <dd>{percent(cls?.confidence)}</dd>
+              {pending && (
+                <>
+                  <dt>Waiting</dt>
+                  <dd>{waitingDays(t.created_at)}</dd>
+                </>
+              )}
               <dt>Sent to review</dt>
               <dd className="chips">
                 {t.reasons.map((r) => (

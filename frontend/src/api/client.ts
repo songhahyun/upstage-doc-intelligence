@@ -2,9 +2,12 @@ import type {
   BatchDetail,
   ClassificationDecisionResult,
   ClassificationLabel,
+  ExtractionDecision,
+  ExtractionDecisionResult,
   RetryResult,
   ReviewStatus,
   ReviewTask,
+  ReviewTaskDetail,
   ReviewType,
   UploadErrorResponse,
   UploadResponse,
@@ -88,8 +91,8 @@ export function listReviewTasks(filter: ReviewTaskFilter = {}): Promise<ReviewTa
   return api<ReviewTask[]>(`/review/tasks${query ? `?${query}` : ""}`);
 }
 
-export function getReviewTask(taskId: string): Promise<ReviewTask> {
-  return api<ReviewTask>(`/review/tasks/${encodeURIComponent(taskId)}`);
+export function getReviewTask(taskId: string): Promise<ReviewTaskDetail> {
+  return api<ReviewTaskDetail>(`/review/tasks/${encodeURIComponent(taskId)}`);
 }
 
 export function resolveClassification(
@@ -104,4 +107,16 @@ export function resolveClassification(
       body: JSON.stringify({ label }),
     },
   );
+}
+
+/** Check, confirm or discard. A confirmation with invalid values is refused (422). */
+export function resolveExtraction(
+  taskId: string,
+  decision: ExtractionDecision,
+): Promise<ExtractionDecisionResult> {
+  return api<ExtractionDecisionResult>(`/review/tasks/${encodeURIComponent(taskId)}/extraction`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(decision),
+  });
 }

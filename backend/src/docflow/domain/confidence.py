@@ -8,24 +8,29 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from decimal import Decimal
 
-from docflow.domain.bank_statement import REQUIRED_FIELDS
+from docflow.domain.bank_statement import REQUIRED_FIELDS, Transaction
 from docflow.domain.enums import GateFlag
 from docflow.domain.extraction import ExtractedValue, ExtractionResult, OcrResult, cell_path
 from docflow.domain.grounding import Grounding, ground
 from docflow.domain.parsing import is_empty_amount, parse_amount
+from docflow.domain.row_alignment import check_row_alignment
 from docflow.domain.statement_rows import to_transactions
 from docflow.domain.validators import (
+    ORDER_UNCLEAR,
     ReconcileResult,
     check_closing_balance,
     check_deposit_total,
     check_formats,
     check_required,
     check_rows,
+    closing_row_balance,
     reconcile_running_balance,
 )
 
 _KINDS = {
+    "opening_balance": "amount",
     "balance": "amount",
     "deposit_amount": "amount",
     "debit": "amount",
@@ -86,13 +91,9 @@ def _can_ground(item: ExtractedValue, result: ExtractionResult) -> bool:
 
 
 def evaluate(result: ExtractionResult, ocr: OcrResult, tau_ocr: float) -> GateDecision:
-    """Run rules 1-8. The document passes only if no value is flagged."""
+    """Run rules 1-9. The document passes only if no value is flagged."""
     flags: dict[str, list[Flag]] = defaultdict(list)
     groundings: dict[str, Grounding] = {}
-
-    def add_all(code: GateFlag, problems: dict[str, str]) -> None:
-        for path, detail in problems.items():
-            flags[path].append(Flag(code, detail))
 
     for item in result.values():
         low = result.confidences.get(item.path) == "low"
@@ -112,25 +113,77 @@ def evaluate(result: ExtractionResult, ocr: OcrResult, tau_ocr: float) -> GateDe
             detail = "no OCR words at the value's location"
             flags[item.path].append(Flag(GateFlag.NOT_GROUNDED, detail))
 
-    add_all(GateFlag.INVALID_FORMAT, check_formats(result.fields, result.rows))
-    add_all(GateFlag.REQUIRED_MISSING, check_required(result.fields))
-    recon = reconcile_running_balance(to_transactions(result.rows))
-    add_all(GateFlag.BALANCE_MISMATCH, _balance_problems(result, recon))
-    add_all(GateFlag.DEPOSIT_TOTAL_MISMATCH, _deposit_problems(result))
-    add_all(GateFlag.ROW_STRUCTURE, check_rows(result.rows, newest_first=recon.newest_first))
+    for path, detail in check_row_alignment(result.rows, result.locations).items():
+        flags[path].append(Flag(GateFlag.ROW_MISALIGNED, detail))
+    for path, found_flags in check_values(result.fields, result.rows).flags.items():
+        flags[path] += found_flags
     return GateDecision(dict(flags), groundings)
 
 
-def _balance_problems(result: ExtractionResult, recon: ReconcileResult) -> dict[str, str]:
-    rows = to_transactions(result.rows)
-    problems = {cell_path(i, "balance"): "running balance does not add up" for i in recon.mismatches}
-    if check_closing_balance(parse_amount(result.fields.get("balance")), rows, recon.order).ok is False:
-        problems["balance"] = "differs from the balance of the last transaction"
+@dataclass(frozen=True)
+class ValueCheck:
+    flags: dict[str, list[Flag]]  # path -> what is wrong with the value
+    balances_checked: int  # rows whose running balance could be checked
+
+    @property
+    def date_order_unclear(self) -> bool:
+        return any(f.detail == ORDER_UNCLEAR for flags in self.flags.values() for f in flags)
+
+
+def check_values(
+    fields: dict, rows: list[dict], *, dayfirst: bool | None = None
+) -> ValueCheck:
+    """Rules 4-8: the rules that need only the values, not the page they were read from.
+
+    Also run on the values a reviewer submits (F5), who can settle the order of numeric
+    dates with `dayfirst`.
+    """
+    flags: dict[str, list[Flag]] = defaultdict(list)
+
+    def add_all(code: GateFlag, problems: dict[str, str]) -> None:
+        for path, detail in problems.items():
+            flags[path].append(Flag(code, detail))
+
+    transactions = to_transactions(rows, dayfirst=dayfirst)
+    opening = parse_amount(fields.get("opening_balance"))
+    recon = reconcile_running_balance(transactions, opening=opening)
+    add_all(GateFlag.INVALID_FORMAT, check_formats(fields, rows, dayfirst=dayfirst))
+    add_all(GateFlag.REQUIRED_MISSING, check_required(fields))
+    add_all(GateFlag.BALANCE_MISMATCH, _balance_problems(fields, transactions, recon))
+    add_all(GateFlag.DEPOSIT_TOTAL_MISMATCH, _deposit_problems(fields, transactions))
+    add_all(GateFlag.ROW_STRUCTURE, check_rows(rows, newest_first=recon.newest_first))
+    return ValueCheck(dict(flags), recon.checked)
+
+
+def _balance_problems(
+    fields: dict, rows: list[Transaction], recon: ReconcileResult
+) -> dict[str, str]:
+    problems = {
+        cell_path(i, "balance"): _difference("expected", recon.expected[i], rows[i].balance)
+        for i in recon.mismatches
+    }
+    closing = check_closing_balance(
+        parse_amount(fields.get("balance")),
+        rows,
+        recon.order,
+        opening=parse_amount(fields.get("opening_balance")),
+    )
+    if closing.ok is False:
+        has_row = closing_row_balance(rows) is not None
+        label = "closing row has" if has_row else "transactions end at"
+        problems["balance"] = _difference(label, closing.computed, closing.printed)
     return problems
 
 
-def _deposit_problems(result: ExtractionResult) -> dict[str, str]:
-    printed = parse_amount(result.fields.get("deposit_amount"))
-    if check_deposit_total(printed, to_transactions(result.rows)).ok is False:
-        return {"deposit_amount": "differs from the sum of credits"}
+def _difference(label: str, computed: Decimal, given: Decimal) -> str:
+    """For example "expected 751,548.72, difference -31,600.00" (given minus computed)."""
+    return f"{label} {computed:,f}, difference {given - computed:+,f}"
+
+
+def _deposit_problems(fields: dict, rows: list[Transaction]) -> dict[str, str]:
+    printed = parse_amount(fields.get("deposit_amount"))
+    total = check_deposit_total(printed, rows)
+    if total.ok is False:
+        detail = _difference("credits add up to", total.computed, total.printed)
+        return {"deposit_amount": detail}
     return {}

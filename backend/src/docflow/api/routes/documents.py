@@ -8,20 +8,12 @@ from docflow.api.deps import AppPipeline, Blobs, DbSession
 from docflow.api.schemas import ClassificationOut, DocumentOut, RetryResult
 from docflow.pipeline.orchestrator import Conflict, NotFound
 from docflow.pipeline.steps.dedupe import duplicate_info
-from docflow.storage.models import Document, utcnow
+from docflow.storage.models import Document
 from docflow.storage.repositories import review_repo
 
 router = APIRouter(tags=["documents"])
 
 MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg"}
-
-
-def image_available(doc: Document) -> bool:
-    return (
-        doc.blob_path is not None
-        and doc.blob_expires_at is not None
-        and doc.blob_expires_at > utcnow()
-    )
 
 
 def document_out(session: Session, doc: Document) -> DocumentOut:
@@ -31,7 +23,7 @@ def document_out(session: Session, doc: Document) -> DocumentOut:
         filename=doc.filename,
         status=doc.status,
         created_at=doc.created_at,
-        has_image=image_available(doc),
+        has_image=doc.blobs_available,
         duplicate=duplicate_info(session, doc),
         classification=classification_out(doc),
         failed_stage=doc.failed_stage,
@@ -74,9 +66,10 @@ def get_document_image(
     blobs: Blobs,
 ) -> Response:
     doc = _get_document(session, document_id)
-    data = blobs.get(doc.blob_path) if image_available(doc) else None
+    data = blobs.get(doc.blob_path) if doc.blobs_available else None
     if data is None:
-        # Duplicates never store an image; others expire after BLOB_TTL_HOURS.
+        # Duplicates never store an image; others expire after BLOB_TTL_HOURS, but not
+        # while they wait for a review.
         raise HTTPException(status_code=404, detail="Image is not available.")
     ext = doc.blob_path.rsplit(".", 1)[-1]
     return Response(content=data, media_type=MEDIA_TYPES.get(ext, "application/octet-stream"))

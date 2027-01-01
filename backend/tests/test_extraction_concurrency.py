@@ -183,7 +183,7 @@ def test_extracting_a_document_again_replaces_its_fields(app, client):
         session.commit()
     app.state.pipeline.start_extraction(doc_id)
     with app.state.session_factory() as session:
-        assert len(extracted_fields_repo.list_for_document(session, doc_id)) == 5 + 15 * 6
+        assert len(extracted_fields_repo.list_for_document(session, doc_id)) == 6 + 15 * 6
 
 
 @pytest.mark.parametrize(("tau", "status"), [(0.0, S.AUTO_APPROVED), (1.0, S.EXTRACTION_REVIEW)])

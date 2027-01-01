@@ -23,7 +23,7 @@ erDiagram
     documents ||--o{ extracted_fields : has
     documents ||--o{ processing_events : "timed by"
     accounts |o--o{ documents : "statement of"
-    accounts ||--o{ transactions : holds
+    accounts |o--o{ transactions : holds
     documents ||--o{ transactions : "source of"
 ```
 
@@ -37,7 +37,7 @@ erDiagram
 | `extracted_fields.document_id` | `documents.id` | many → one | |
 | `processing_events.document_id` | `documents.id` | many → one | |
 | `documents.account_id` | `accounts.id` | many → one, nullable | column exists since M1; the FK constraint is added in M5 |
-| `transactions.account_id` | `accounts.id` | many → one | |
+| `transactions.account_id` | `accounts.id` | many → one, nullable | null when the statement has no usable account number |
 | `transactions.document_id` | `documents.id` | many → one | the statement the row was first stored from |
 
 ## Implemented tables (M1–M3)
@@ -69,12 +69,12 @@ One uploaded file, including duplicates (kept so reports can count them). `statu
 | `cls_label_final` | string(32) | yes | | label used for routing |
 | `cls_label_source` | string(16) | yes | | `model` or `human` |
 | `account_id` | integer | yes | FK → `accounts.id` from M5 | |
-| `duplicate_kind` | string(16) | yes | | `file`, `content_full` or `content_partial` |
+| `duplicate_kind` | string(16) | yes | | `file`, `content_full`, `content_partial` or `content_possible` (from M5: all rows match another document, but there is no account number) |
 | `duplicate_of_document_id` | string(40) | yes | FK → `documents.id` | earlier document this one duplicates |
 | `rows_inserted` | integer | yes | | transactions stored (F7) |
 | `rows_skipped_duplicate` | integer | yes | | transactions skipped as duplicates (F7) |
 | `blob_path` | string(500) | yes | | temporary image location |
-| `blob_expires_at` | datetime (UTC) | yes | | image deletion time (`BLOB_TTL_HOURS`) |
+| `blob_expires_at` | datetime (UTC) | yes | | the image and raw values are not served after this time (`BLOB_TTL_HOURS`), except while the document waits for a review; files are not deleted by age ([design.md F6](design.md#f6--pii-masking-and-account-key)) |
 | `error_code` | string(64) | yes | | set on failure |
 | `created_at` | datetime (UTC) | no | | |
 | `updated_at` | datetime (UTC) | no | | refreshed on every update |
@@ -105,7 +105,7 @@ One row per external call attempt, including retries and failures (F8). M1 only 
 
 ### `review_tasks`
 
-Work a person must do on a document (F5). M2 creates `classification` tasks; M3 creates `extraction` tasks (resolved from M4).
+Work a person must do on a document (F5). M2 creates `classification` tasks; M3 creates `extraction` tasks, resolved by extraction review (M4).
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|
@@ -113,7 +113,7 @@ Work a person must do on a document (F5). M2 creates `classification` tasks; M3 
 | `document_id` | string(40) | no | FK → `documents.id`, indexed | |
 | `type` | string(16) | no | | `classification` or `extraction` |
 | `status` | string(16) | no | indexed | `pending`, `resolved` or `discarded` |
-| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text`; for extraction, one code per F4 rule: `ie_low_confidence`, `ocr_low_confidence`, `grounding_mismatch`, `not_grounded`, `invalid_format`, `required_missing`, `balance_mismatch`, `deposit_total_mismatch`, `row_structure` |
+| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text`; for extraction, one code per F4 rule: `ie_low_confidence`, `ocr_low_confidence`, `grounding_mismatch`, `not_grounded`, `invalid_format`, `required_missing`, `balance_mismatch`, `deposit_total_mismatch`, `row_structure`, `row_misaligned` |
 | `created_at` | datetime (UTC) | no | | |
 | `resolved_at` | datetime (UTC) | yes | | set when the task is closed |
 
@@ -121,7 +121,9 @@ Constraint: unique partial index `uq_review_tasks_pending` on (`document_id`, `t
 
 ### `extracted_fields`
 
-One extracted statement field or transaction cell with its evidence (F3, F4). Empty values are stored too, and a re-run replaces the document's rows. Raw values stay in the temporary blob store (`extractions/<document_id>.json`).
+One extracted statement field or transaction cell with its evidence (F3, F4). Empty values are stored too, and a re-run replaces the document's rows. Raw values stay in the temporary blob store (`extractions/<document_id>.json`; after review also `extractions/<document_id>.confirmed.json`).
+
+Extraction review (M4) replaces `value_display` with the confirmed value and keeps the flags and `needs_review` of the gate. A row the reviewer removed stays with empty values; a row they added gets the next free `row_index`, so the printed order is only in the confirmed blob.
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|
@@ -138,8 +140,8 @@ One extracted statement field or transaction cell with its evidence (F3, F4). Em
 | `grounded` | boolean | yes | | value matches the OCR text; null when not checked (empty, carried-down date, `row_type`) |
 | `validation_flags_json` | JSON | no | | why it needs review: `[{"code", "detail"}]`; codes as in `review_tasks.reasons_json` |
 | `needs_review` | boolean | no | | true when any flag is set |
-| `human_edited` | boolean | no | | set by extraction review (M4) |
-| `reviewed_at` | datetime (UTC) | yes | | set by extraction review (M4) |
+| `human_edited` | boolean | no | | the reviewer changed this value |
+| `reviewed_at` | datetime (UTC) | yes | | when the document was confirmed; set on all its values |
 
 ## Planned tables
 
@@ -148,5 +150,5 @@ Columns are from [design.md §3](design.md#3-data-model); types and keys are set
 | Table | Milestone | Columns | Keys and constraints |
 |---|---|---|---|
 | `accounts` | M5 | `id`, `account_key`, `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | UNIQUE `account_key` (HMAC of the normalized account number) |
-| `transactions` | M5 | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit`, `credit`, `balance`, `row_index`, `txn_fingerprint` | FKs `account_id`, `document_id`; UNIQUE (`account_id`, `txn_fingerprint`); `debit`/`credit` NOT NULL default 0 |
+| `transactions` | M5 | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit`, `credit`, `balance`, `row_index`, `txn_fingerprint` | FKs `account_id` (nullable), `document_id`; UNIQUE (`account_id`, `txn_fingerprint`), which does not apply to a null `account_id`; UNIQUE (`document_id`, `row_index`); `debit`/`credit` NOT NULL default 0 |
 | `processing_events` | M6 | `id`, `document_id`, `stage`, `status`, `started_at`, `finished_at`, `duration_ms`, `detail_json` | FK `document_id` |

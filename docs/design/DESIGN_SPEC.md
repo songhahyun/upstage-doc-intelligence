@@ -60,7 +60,7 @@ Bar / dot colors (not text): success `#03B26C`, warning `#FFB020`, error `#F0445
 | `accent.text` | `#1B64DA` | `#6AA8FF` | Links, active nav text |
 | `accent.soft` | `#E8F3FF` | `#1A2A47` | Active nav bg, secondary button bg |
 | `on.accent` | `#FFFFFF` | `#FFFFFF` | Text on primary button |
-| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review: outline `#FFB020`, fill `rgba(255,176,32,0.14)` | same | Bounding boxes on the original document |
+| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up (balances and totals only) `#8B5CF6`, row may be misread (rule 8: no description, debit and credit in one row, no amount, misplaced; rule 9: values from different lines) `#0D9488`, each with a 14–16% fill | same on the page image, which stays white; on the dark panel (cells, fields, legend) “does not add up” is `#A78BFA` with a 28% fill and “row may be misread” `#2DD4BF` with 24%, because they are hard to see there otherwise | Bounding boxes on the original document |
 
 The original document page in the Review viewer stays **white with dark text in both themes** (it represents paper).
 
@@ -139,10 +139,10 @@ Flow: Upload → (Start extraction) → Progress → (auto / “See results so f
 ### 4. Review & edit
 Only bank statements reach this screen for field review (class reviews use a simpler “Set class” flow).
 - Top bar: back to summary, file name, meta (Bank statement · n fields need review), document pager (“1 of 2”, prev / next).
-- **Left: original document viewer** — zoom control, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review in warning color. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
-- **Right: Extracted fields panel** — filter chips `All 5` / `Needs review 2`; fields: Account holder, Account number, Balance, Total deposits, Bank name — each with label, IE confidence (`high` / `low`), OCR confidence %, editable input. Fields that need review get warning tint + the reason (e.g. “Value differs from the OCR text”, “Total deposits differ from the sum of credits”).
-- **Transactions** row: row count, validation result (“running balance matches”), number of cells that need review, **Edit table** → opens an editable grid (row type, date, description, debit, credit, balance) with per-row balance check.
-- Footer: **Discard** (only when every transaction already exists), **Approve & next** (primary; blocked while a value fails format validation).
+- **Left: original document viewer** — zoom control, wheel to zoom at the pointer, drag to move, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review are colored by kind of reason, with a legend. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
+- **Right: Extracted fields panel** — filter chips `All 6` / `Needs review 2`; fields: Account holder, Account number, Opening balance, Balance, Total deposits, Bank name — each with label, IE confidence (`high` / `low`), OCR confidence %, editable input. Fields that need review get warning tint + the reason (e.g. “Value differs from the OCR text”, “Total deposits differ from the sum of credits”).
+- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; each value has its two confidences under it in small type (`High · 99.2%`, low ones in the warning color); selecting a marked or edited cell opens a small box right next to it with the reasons and the model value, so they stay in view in a long table. An edited value is gray (`rgba(107,118,132,0.16)`, dark `rgba(255,255,255,0.11)`) with “Edited · Restore” in place of the confidences, unless a check still fails on it. Rows can be removed, restored and inserted.
+- Footer: **Discard** (only when every transaction already exists), **Undo all changes**, **Approve & next** (primary, `Ctrl+Enter`; blocked while a value fails format validation).
 
 ### 5. History
 - Title + summary (“1,284 documents across 62 batches in the last 30 days”).
@@ -159,6 +159,7 @@ Only bank statements reach this screen for field review (class reviews use a sim
   |---|---|---|---|---|
   | `owner_name` | Account holder | text | yes | stored masked |
   | `account_number` | Account number | text | yes | stored masked, last 4 characters visible; a number printed masked counts as missing |
+  | `opening_balance` | Opening balance | amount | no | printed in a summary; the running balance starts from it when the table has no opening row |
   | `balance` | Balance | amount | yes | matches the last transaction row |
   | `deposit_amount` | Total deposits | amount | no | printed total for the period; matches Σ credit |
   | `bank_name` | Bank name | text | no | |
@@ -168,12 +169,12 @@ Only bank statements reach this screen for field review (class reviews use a sim
 
 ## 4. Known gaps (fix while implementing)
 
-1. The **Edit table** (transactions grid) view is not designed yet — build it as a modal or full-width panel using the `DataTable` style from History, with inline-editable cells and a per-row balance check.
+1. The previews show an **Edit table** button; the table is edited in place instead (§3.4).
 2. **History** sample rows predate the classify/IE split — apply the rule in §3.5.
 3. **Upload** document-type chips: with automatic Classify, keep `Auto-detect` as default; a manual pick should act as a class hint/override.
-4. **Review queue** nav item has no dedicated screen yet — reuse the Summary “Needs your attention” list across all batches.
+4. **Review queue** nav item reuses the Summary “Needs your attention” list across all batches, with a **Waiting** column: whole days since the document entered review (“3 days”) and the date. The review pages show the same number of days.
 5. Sample data (file names, numbers) is illustrative only.
-6. **Screen sources and previews** still show the old classes and fields (Contract, statement period, currency, opening balance, 85% threshold). Use the lists in this spec.
+6. **Screen sources and previews** still show the old classes and fields (Contract, statement period, currency, 85% threshold). Use the lists in this spec.
 7. **Cancel batch**, **Export CSV / JSON** and the **History** search have no API in design.md §5.1. Leave them out until they are added there.
 
 ---
