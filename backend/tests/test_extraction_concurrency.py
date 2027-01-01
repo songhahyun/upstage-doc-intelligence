@@ -76,16 +76,16 @@ def test_two_uploads_share_the_limit(settings, upstage):
     start, results = threading.Barrier(2), []
 
     def one_upload(prefix: str) -> None:
-        with TestClient(app) as client:
-            start.wait(timeout=10)
-            results.append(upload(client, 3, prefix)[0])
+        start.wait(timeout=10)
+        results.append(upload(client, 3, prefix)[0])
 
-    threads = [threading.Thread(target=one_upload, args=(p,)) for p in ("a", "b")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    with TestClient(app) as client:
+    with TestClient(app) as client:  # started once: two starts would both create the tables
+        threads = [threading.Thread(target=one_upload, args=(p,)) for p in ("a", "b")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(results) == 2
         for batch in results:
             counts = client.get(f"/api/batches/{batch}").json()["status_counts"]
             assert counts == {S.AUTO_APPROVED: 3}
@@ -129,7 +129,7 @@ def test_default_limits_match_the_api():
     assert pipeline.max_concurrency == 4
     assert pipeline.classifier.limiter.interval == pytest.approx(1 / 1.5)  # 90 per minute
     assert pipeline.ocr_reader.limiter.interval == pytest.approx(1 / 3)  # 3 requests per second
-    assert pipeline.extractor.limiter.interval == pytest.approx(1.0)  # 1 request per second
+    assert pipeline.extractor.limiter.interval == pytest.approx(1 / 0.8)  # the API allows 1 per second
 
 
 def test_one_failed_document_does_not_stop_the_batch(client, upstage):

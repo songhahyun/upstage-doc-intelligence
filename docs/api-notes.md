@@ -123,7 +123,7 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 
 **Finding:**
 - ✅ OCR: `numBilledPages`. ⚠️ Classify and IE: only token `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`), with **no page count**. Use the input page count (fallback), capped at 100 for sync calls.
-- ✅ No usage/billing query API was found in the docs. Per-key usage and invoices are console features. Every response carries `X-Upstage-RateLimit-{Limit,Remaining,Reset,Interval}-{Requests,Tokens,Pages}` headers (rate limits, not cost).
+- ✅ No usage/billing query API was found in the docs. Per-key usage and invoices are console features. Every response carries `X-Upstage-RateLimit-{Limit,Remaining,Reset,Interval}-{Requests,Tokens,Pages}` headers (rate limits, not cost). A `429` adds `X-Upstage-RateLimit-Retry-After-{Requests,Tokens,Pages}` for each limit that was exceeded: the Unix time in seconds from which a retry is allowed.
 - Applied tier: Document Parse reports `usage: {pages, standard: [..], enhanced: [..]}`. IE in auto mode: not documented 🔬. If the project calls IE in `standard` mode explicitly, the tier is known and no range is needed.
 - ✅ Rates (https://www.upstage.ai/pricing, USD per page, excluding 10% VAT, read 2026-12-17): OCR 0.0015 · Classify 0.004 · IE Standard 0.04 / Enhanced 0.06 · Parse Standard 0.01 / Enhanced 0.03. These match `config/pricing.yaml`. Note: its `source_url` is `/pricing/api`, while the page that renders is `/pricing`.
 

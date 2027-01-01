@@ -9,66 +9,141 @@ pytest tests/test_gate.py tests/test_extract_clients.py tests/test_extraction_pi
 
 Fixtures in `backend/tests/fixtures/upstage/` are two recorded statements with names, numbers and descriptions replaced: `*_consistent.json` (passes the gate) and `*_inconsistent.json` (goes to review).
 
+## Latest run
+
+| | |
+|---|---|
+| Run at | 2027-01-01 11:45:17 – 11:45:32 (UTC+09:00) |
+| Code | `b3ceabf` plus the X10 test fix and the `429` fix (not committed yet) |
+| Cases (sections 1–4) | **Pass 33 / 33 (100.0%) · Fail 0 / 33 (0.0%)** |
+| Automated tests | 101 of 101 passed |
+
+A case passes only if every automated test behind it passes. Section 5, the manual check with the real API, has its own results: 3 of 4 passed.
+
+Previous run: 2026-12-29 16:27:45 – 16:28:18 (UTC+09:00), `b3ceabf`, 32 of 33 cases passed; X10 failed because of its test setup ([details](#x10-fixed-test-setup)).
+
 ## 1. Gate rules (`test_gate.py`)
 
-| ID | Rule | Must be reviewed | Must not be reviewed |
-|---|---|---|---|
-| G1 | IE confidence | `low` on a value | `low` on an empty optional value |
-| G2 | OCR confidence | 0.899 with `τ_ocr` 0.90 | exactly 0.90 |
-| G3 | Grounding | value differs from the OCR text; no location; no OCR words there | same amount in another format; carried-down date |
-| G4 | Format | name without letters, account number without digits, two amounts in one field, negative deposit, `31 Feb` | empty value; negative balance |
-| G5 | Required fields | empty owner, account number or balance; masked account number (`XXXXXXXX1284`); balance `-` | empty `deposit_amount` or `bank_name` |
-| G6 | Running balance | credit read as a debit; statement balance differs from the last row | newest-first order; rows without balances (skipped) |
-| G7 | Deposit total | total differs from the credits; total above 0 with no credit | no total printed (skipped); total 0 with no credit |
-| G8 | Row structure | opening or closing row without a balance; footer read as a row; row after the closing row | complete table |
+**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 49 of 49 automated tests passed.
+
+| ID | Rule | Must be reviewed | Must not be reviewed | Result |
+|---|---|---|---|---|
+| G1 | IE confidence | `low` on a value | `low` on an empty optional value | Pass |
+| G2 | OCR confidence | 0.899 with `τ_ocr` 0.90 | exactly 0.90 | Pass |
+| G3 | Grounding | value differs from the OCR text; no location; no OCR words there | same amount in another format; carried-down date | Pass |
+| G4 | Format | name without letters, account number without digits, two amounts in one field, negative deposit, `31 Feb` | empty value; negative balance | Pass |
+| G5 | Required fields | empty owner, account number or balance; masked account number (`XXXXXXXX1284`); balance `-` | empty `deposit_amount` or `bank_name` | Pass |
+| G6 | Running balance | credit read as a debit; statement balance differs from the last row | newest-first order; rows without balances (skipped) | Pass |
+| G7 | Deposit total | total differs from the credits; total above 0 with no credit | no total printed (skipped); total 0 with no credit | Pass |
+| G8 | Row structure | opening or closing row without a balance; footer read as a row; row after the closing row | complete table | Pass |
 
 ## 2. API clients (`test_extract_clients.py`)
 
-| ID | Case | Expected |
-|---|---|---|
-| C1 | Request shape | IE: `standard` mode, word locations, confidence, full schema. OCR: multipart with a neutral file name |
-| C2 | Recorded responses | values, confidence and 0–1 boxes are parsed |
-| C3 | Missing optional values or missing evidence | no failure; values without evidence are left for the gate |
-| C4 | 4xx or unreadable response | an `ocr_…` / `extract_…` error code, no retry |
-| C5 | 429, timeout | retried; one recorded attempt each |
-| C6 | Personal data | not shown by `repr()` |
+**Pass 6 / 6 (100.0%) · Fail 0 / 6 (0.0%)** — 29 of 29 automated tests passed.
+
+| ID | Case | Expected | Result |
+|---|---|---|---|
+| C1 | Request shape | IE: `standard` mode, word locations, confidence, full schema. OCR: multipart with a neutral file name | Pass |
+| C2 | Recorded responses | values, confidence and 0–1 boxes are parsed | Pass |
+| C3 | Missing optional values or missing evidence | no failure; values without evidence are left for the gate | Pass |
+| C4 | 4xx or unreadable response | an `ocr_…` / `extract_…` error code, no retry | Pass |
+| C5 | 429, timeout | retried; one recorded attempt each. A `429` waits as long as the API asks (at most 60 s), and so do other calls to that API | Pass |
+| C6 | Personal data | not shown by `repr()` | Pass |
 
 ## 3. Pipeline (`test_extraction_pipeline.py`)
 
-| ID | Case | Expected |
-|---|---|---|
-| P1 | Consistent statement | `AUTO_APPROVED`, no review task, three `api_calls` rows |
-| P2 | Inconsistent statement | `EXTRACTION_REVIEW`, one task with reason codes, flagged fields stored |
-| P3 | Personal data | raw name and account number absent from the database and logs; raw responses only in the blob store |
-| P4 | Reviewer labels `bank_statement` | extraction runs once |
-| P5 | Any other label | no OCR or IE call |
-| P6 | OCR fails | `FAILED`, IE not called |
-| P7 | IE fails, then retry | resumes at extraction, not at classification |
-| P8 | Gate crashes | `FAILED`, paid calls stay recorded, exception text not logged |
+**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 10 of 10 automated tests passed.
+
+| ID | Case | Expected | Result |
+|---|---|---|---|
+| P1 | Consistent statement | `AUTO_APPROVED`, no review task, three `api_calls` rows | Pass |
+| P2 | Inconsistent statement | `EXTRACTION_REVIEW`, one task with reason codes, flagged fields stored | Pass |
+| P3 | Personal data | raw name and account number absent from the database and logs; raw responses only in the blob store | Pass |
+| P4 | Reviewer labels `bank_statement` | extraction runs once | Pass |
+| P5 | Any other label | no OCR or IE call | Pass |
+| P6 | OCR fails | `FAILED`, IE not called | Pass |
+| P7 | IE fails, then retry | resumes at extraction, not at classification | Pass |
+| P8 | Gate crashes | `FAILED`, paid calls stay recorded, exception text not logged | Pass |
 
 ## 4. Concurrency and settings (`test_extraction_concurrency.py`)
 
-| ID | Case | Expected |
-|---|---|---|
-| X1 | Batch larger than `MAX_CONCURRENCY` | the number of documents in progress reaches the limit and never exceeds it |
-| X2 | Many threads, one rate limiter | calls are spaced, whichever thread makes them |
-| X3 | Default settings | 4 documents, Classify 1.5 per second, OCR 3 per second, IE 1 per second |
-| X4 | One document fails | the rest of the batch finishes |
-| X5 | IE keeps answering 429 | `FAILED` with `extract_http_429` after 3 attempts |
-| X6 | Three retries at once | one is accepted, two get 409, one IE call |
-| X7 | Same document extracted again | fields replaced, not duplicated |
-| X8 | `TAU_OCR` changed | the gate uses the new value |
-| X9 | Mixed batch | only the confident bank statement is extracted |
-| X10 | Two uploads at once | together they stay within `MAX_CONCURRENCY` |
-| X11 | Review decision while all slots are busy | extraction waits for a free slot, then runs |
+**Pass 11 / 11 (100.0%) · Fail 0 / 11 (0.0%)** — 13 of 13 automated tests passed.
+
+| ID | Case | Expected | Result |
+|---|---|---|---|
+| X1 | Batch larger than `MAX_CONCURRENCY` | the number of documents in progress reaches the limit and never exceeds it | Pass |
+| X2 | Many threads, one rate limiter | calls are spaced, whichever thread makes them | Pass |
+| X3 | Default settings | 4 documents, Classify 1.5 per second, OCR 3 per second, IE 0.8 per second | Pass |
+| X4 | One document fails | the rest of the batch finishes | Pass |
+| X5 | IE keeps answering 429 | `FAILED` with `extract_http_429` after 3 attempts | Pass |
+| X6 | Three retries at once | one is accepted, two get 409, one IE call | Pass |
+| X7 | Same document extracted again | fields replaced, not duplicated | Pass |
+| X8 | `TAU_OCR` changed | the gate uses the new value | Pass |
+| X9 | Mixed batch | only the confident bank statement is extracted | Pass |
+| X10 | Two uploads at once | together they stay within `MAX_CONCURRENCY` | Pass |
+| X11 | Review decision while all slots are busy | extraction waits for a free slot, then runs | Pass |
+
+### X10: fixed test setup
+
+`test_two_uploads_share_the_limit` failed in the 2026-12-29 run and in 12 of 12 repeats that day. It now passes, also in 12 of 12 repeats on 2026-12-31.
+
+- **Cause: the test setup, not the limit.** Both upload threads started the application on an empty database at the same moment. Each start creates the tables, and the second one failed with `table batches already exists`. No upload ran, so the limit was never tested.
+- **Fix.** The test starts the application once and sends the two uploads from two threads.
+- **The test detects a missing limit.** With the server-wide limit removed on purpose, the fixed test failed 3 of 3 runs (2026-12-29).
+- **Related risk in production.** Two server processes started together on an empty database could collide the same way. The project runs a single process, and migrations (M9) will replace table creation at startup.
 
 ## 5. Manual check with the real API (paid, about $0.05 per statement)
 
-Not run yet. Record the date and time with the UTC offset when running it.
+**Pass 3 / 4 (75.0%) · Fail 1 / 4 (25.0%)**
 
-| ID | Steps | Expected |
+Run on 2026-12-31 between 16:45:56 and 16:54:39 (UTC+09:00) with the code of `b3ceabf`. Results were read from the local database afterwards. Estimated cost: $0.37 (8 statements and 1 invoice).
+
+| ID | Steps | Expected | Uploaded at (UTC+09:00) | Actual | Result |
+|---|---|---|---|---|---|
+| R1 | Upload one consistent statement | `AUTO_APPROVED`; `word` granularity returns `word_coordinates` (recorded responses used `all`) | 16:49:47 | `00898408`: `AUTO_APPROVED` in 19 s, 0 of 95 values flagged; every printed value has a location | Pass |
+| R2 | Upload one statement with a missing or masked account number | `EXTRACTION_REVIEW` with `required_missing` | 16:51:10 | `ae9c7f4b`: `EXTRACTION_REVIEW` with `required_missing`, also `balance_mismatch` and `deposit_total_mismatch` | Pass |
+| R3 | Upload five statements together | all finish; no `429` rows in `api_calls` | 16:54:09 | `d8fd426d`, `d1243862`, `e48345c0`, `eb2c4fab`, `f0bf7427`: all finished in 30 s, none `FAILED`; **two `429` rows** for `e48345c0` | **Fail** (see below) |
+| R4 | Upload an invoice | `DONE_UNSUPPORTED`; no OCR or IE row in `api_calls` | 16:53:23 | `004f2823`: `DONE_UNSUPPORTED`; only a Classify row | Pass |
+
+One more statement, `4f5e611a`, was uploaded first (16:45:56) and went to review. It is not a consistent statement (see the table below), so it does not count for R1.
+
+### R3 failure: cause and fix
+
+Information Extract answered `429` to the first two attempts for `e48345c0`; the third succeeded, so no document was lost.
+
+- **Likely cause: no margin in the rate limit.** `UPSTAGE_EXTRACT_RPS=1` equaled the API limit. Calls leave our server one second apart, but upload time varies, so two can arrive within the same second. The exact call times are not recorded, so this is inferred from the row times and latencies.
+- **Retries make it worse.** The backoff (0.5 s, then 1 s) was short, and the wait time the API sends with a `429` (`X-Upstage-RateLimit-Retry-After-*`) was ignored. A third `429` would have failed the document.
+- **Fix (applied 2027-01-01, tested with mocks only).** The default is now 0.8 per second, and a `429` waits as long as the response asks. R3 stays **Fail** until it is run again.
+
+### Review rate
+
+7 of the 8 statements went to review (87.5%), with 80 of 712 values flagged (11.2%). To be improved in a later phase.
+
+| Statement | Why it went to review | Review needed? |
 |---|---|---|
-| R1 | Upload one consistent statement | `AUTO_APPROVED`; `word` granularity returns `word_coordinates` (recorded responses used `all`) |
-| R2 | Upload one statement with a missing or masked account number | `EXTRACTION_REVIEW` with `required_missing` |
-| R3 | Upload five statements together | all finish; no `429` rows in `api_calls` |
-| R4 | Upload an invoice | `DONE_UNSUPPORTED`; no OCR or IE row in `api_calls` |
+| `e48345c0` | page 1 of 4: the closing balance and the deposit total cover pages we do not have | **No** |
+| `ae9c7f4b` | masked account number; first page only, so both total checks fail too | Yes, for the account number |
+| `4f5e611a` | the printed running balance does not add up; page 1 of 3 | Yes |
+| `d1243862` | the printed running balance does not add up; 15 valid dates rejected | Yes, but not for the dates |
+| `eb2c4fab` | the printed running balance is shifted by one row | Yes |
+| `d8fd426d` | 468×221 px image: misread amounts; 6 valid dates rejected | Yes, but not for the dates |
+| `f0bf7427` | misread descriptions in a small, cut-off screenshot; also newest first, with the top row labeled `closing` by IE, so rule 8 flagged all 10 rows below it although their balances add up | Yes, but not for the row structure |
+
+| Rule | Statements | Values |
+|---|---|---|
+| Running balance (6) | 6 | 33 |
+| Deposit total (7) | 4 | 4 |
+| IE confidence (1) | 4 | 14 |
+| Format (4) | 2 | 25 |
+| OCR confidence (2) | 2 | 7 |
+| Row structure (8) | 2 | 11 |
+| Grounding (3) | 2 | 6 |
+| Required fields (5) | 1 | 1 |
+
+What to improve, from these results:
+
+1. **Dates (a parser gap, not a strict rule).** `11/18/2021` (month first) and `29-Nov-2017` are not understood: 21 of the 80 flagged values. Month-first dates also hide an error: `12/01/2021` is read as 12 January and passes. The order should be decided per statement.
+2. **Partial statements.** Skip the closing-balance and deposit-total checks when the page is one of several ("Page 1 of 4"). This alone would auto-approve `e48345c0`.
+3. **Newest-first statements.** "A row after the closing row" (rule 8) assumes oldest first. Use the order the running-balance check finds, and treat a row with a debit or credit as a transaction even when IE labels it `closing`. This caused 10 false flags on `f0bf7427`.
+4. **Do not relax the running-balance check on these results.** Apart from the mislabeled row of `f0bf7427` and the partial pages in item 2, the mismatches checked by hand (`d1243862`, `eb2c4fab`, `4f5e611a`) are printed that way in the image.
+5. **Test data.** Most of these samples are templates or partial pages, so this review rate does not predict the rate on real statements. Measure it in M8 on labeled statements, together with the false-pass rate.

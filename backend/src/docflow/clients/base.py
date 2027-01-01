@@ -3,7 +3,8 @@
 Feature: F8 (see docs/design.md)
 
 Retries 429, 5xx, timeouts and network errors (up to `max_attempts`); other 4xx are not
-retried. Every attempt is reported through `on_attempt` so the caller can write one
+retried. A 429 says when to retry (`X-Upstage-RateLimit-Retry-After-*`); we wait until then,
+and so do the other calls that share its `RateLimiter`. Every attempt is reported through `on_attempt` so the caller can write one
 `api_calls` row per attempt. A `RateLimiter` spaces the attempts of one endpoint.
 """
 from __future__ import annotations
@@ -17,6 +18,10 @@ from typing import Any
 import httpx
 
 RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+RETRY_AFTER_HEADERS = tuple(
+    f"X-Upstage-RateLimit-Retry-After-{kind}" for kind in ("Requests", "Tokens", "Pages")
+)
+MAX_RETRY_AFTER_SECONDS = 60.0  # the longest limit window is a minute
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,11 @@ class RateLimiter:
         if start > now:
             self.sleep(start - now)
 
+    def hold(self, seconds: float) -> None:
+        """Start no new call for `seconds` (the API said the limit is used up)."""
+        with self._lock:
+            self._next = max(self._next, self.clock() + seconds)
+
 
 class UpstageHttp:
     def __init__(
@@ -85,6 +95,7 @@ class UpstageHttp:
         max_attempts: int = 3,
         backoff_seconds: float = 0.5,
         sleep: Callable[[float], None] = time.sleep,
+        now: Callable[[], float] = time.time,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
@@ -93,6 +104,7 @@ class UpstageHttp:
         self.max_attempts = max_attempts
         self.backoff_seconds = backoff_seconds
         self.sleep = sleep
+        self.now = now  # wall clock: the API sends Unix timestamps
 
     @property
     def client(self) -> httpx.Client:
@@ -179,9 +191,11 @@ class UpstageHttp:
         timeout = timeout_seconds or self.timeout_seconds
 
         last_error: UpstageCallError | None = None
+        retry_after = 0.0
         for attempt in range(1, self.max_attempts + 1):
             if attempt > 1:
-                self.sleep(self.backoff_seconds * 2 ** (attempt - 2))
+                self.sleep(max(retry_after, self.backoff_seconds * 2 ** (attempt - 2)))
+                retry_after = 0.0
             if limiter is not None:
                 limiter.wait()
             started = time.perf_counter()
@@ -195,6 +209,11 @@ class UpstageHttp:
                 last_error = UpstageCallError("network_error", f"Network error: {exc}")
                 on_attempt(self._failed(endpoint, attempt, started, "network_error", mode))
                 continue
+
+            if resp.status_code == 429:
+                retry_after = _retry_after(resp, self.now())
+                if limiter is not None:
+                    limiter.hold(retry_after)
 
             ok = is_ok(resp)
             usage = _usage(resp) if resp.is_success else {}
@@ -236,6 +255,16 @@ class UpstageHttp:
 
 def _elapsed_ms(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
+
+
+def _retry_after(resp: httpx.Response, now: float) -> float:
+    """Seconds until the API accepts calls again; 0 if it did not say."""
+    waits = [0.0]
+    for name in RETRY_AFTER_HEADERS:
+        value = resp.headers.get(name, "")
+        if value.isascii() and value.isdigit():
+            waits.append(int(value) - now)
+    return min(max(waits), MAX_RETRY_AFTER_SECONDS)
 
 
 def _usage(resp: httpx.Response) -> dict[str, int]:

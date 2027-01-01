@@ -184,3 +184,42 @@ def test_rate_limiter_spaces_calls_and_applies_to_retries(upstage):
     off.wait()
     off.wait()
     assert slept == [0.5]
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"Requests": "1007"}, 7.0),
+        ({"Requests": "1003", "Pages": "1020"}, 20.0),  # every limit must have recovered
+        ({"Requests": "1000"}, 0.5),  # already due: the usual backoff
+        ({"Requests": "soon"}, 0.5),
+        ({}, 0.5),
+        ({"Requests": "9000"}, 60.0),  # capped
+    ],
+)
+def test_429_waits_as_long_as_the_api_says(upstage, headers, expected):
+    headers = {f"X-Upstage-RateLimit-Retry-After-{k}": v for k, v in headers.items()}
+    upstage.routes["extract"].mock(
+        side_effect=[httpx.Response(429, headers=headers), recorded("extract_consistent")]
+    )
+    waits: list[float] = []
+    client = UpstageHttp(
+        "k", UPSTAGE, client=SHARED, backoff_seconds=0.5, sleep=waits.append, now=lambda: 1000.0
+    )
+    UpstageExtractClient(client).extract(IMAGE, on_attempt=lambda _a: None)
+    assert waits == [expected]
+
+
+def test_429_also_holds_back_other_calls(upstage):
+    upstage.routes["extract"].mock(
+        side_effect=[
+            httpx.Response(429, headers={"X-Upstage-RateLimit-Retry-After-Requests": "1007"}),
+            recorded("extract_consistent"),
+        ]
+    )
+    held: list[float] = []
+    limiter = RateLimiter(1, sleep=held.append, clock=lambda: 100.0)  # the clock stands still
+    client = UpstageHttp("k", UPSTAGE, client=SHARED, sleep=lambda _s: None, now=lambda: 1000.0)
+    UpstageExtractClient(client, limiter=limiter).extract(IMAGE, on_attempt=lambda _a: None)
+    limiter.wait()  # another document's call
+    assert held == [7.0, 8.0]

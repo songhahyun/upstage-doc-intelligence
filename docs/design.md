@@ -353,7 +353,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 **Goal.** Make cost and latency measurable per call, per stage, and per batch.
 
 - Every external call goes through a wrapper that writes one `api_calls` row per attempt (including failures and retries).
-- **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`.
+- **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`. A `429` with `X-Upstage-RateLimit-Retry-After-*` waits until the time it gives (at most 60 s), and new calls to the same API wait too.
 - **Cost.** Upstage has no usage/billing query API (usage and invoices are console-only; checked in M0, [api-notes.md §4](api-notes.md#4-billing-and-usage)), so cost is a **proxy**: `pages_billed × per-page rate` for Document AI, and `tokens × per-token rate` for Solar.
   - Rates come from `config/pricing.yaml` with `version`, `source_url`, and an as-of date. Rates in the repo were copied from the public price page and must be re-verified before reporting.
   - `pages_billed` comes from the response if present (OCR `numBilledPages`), else from the input page count (Classify and IE report tokens only).
