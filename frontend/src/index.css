@@ -365,8 +365,9 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
 .legend__item--mismatch::before { background: var(--mark-mismatch); }
 .legend__item--misread::before { background: var(--mark-misread); }
 .legend__item--unsure::before { background: var(--mark-unsure); }
-.doc-pane__scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
-.doc-page { position: relative; background: #ffffff; }
+.doc-pane__scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; cursor: grab; user-select: none; }
+.doc-pane__scroll:active { cursor: grabbing; }
+.doc-page { position: relative; margin: 0 auto; background: #ffffff; }
 .doc-page img { display: block; width: 100%; height: auto; }
 .word-box {
   position: absolute; padding: 0; border: none; border-radius: 2px; cursor: pointer;

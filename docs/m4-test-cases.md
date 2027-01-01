@@ -12,10 +12,10 @@ pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_uploa
 | | |
 |---|---|
 | Automated tests run at | 2027-01-02 01:10:26 – 01:11:19 (UTC+09:00) |
-| Browser checks run at | 2027-01-02 01:13:19 – 01:15:11 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `29a4206` |
+| Browser checks run at | 2027-01-02 01:23:28 – 01:25:21 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, `4607313` plus wheel zoom and dragging in the image viewer (frontend only) |
 | Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
-| Browser checks (section 4) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
+| Browser checks (section 4) | **Pass 25 / 25 (100.0%) · Fail 0 / 25 (0.0%)** |
 | Manual checks (section 5) | **Not run: 0 of 3** |
 | All backend tests | 377 of 377 passed; `ruff check`, frontend type check and build pass |
 
@@ -72,7 +72,7 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 
 ## 4. Browser checks on real samples
 
-**Pass 24 / 24 (100.0%)**
+**Pass 25 / 25 (100.0%)**
 
 Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
@@ -102,6 +102,7 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U22 | Reasons of a marked cell | open in a box next to the cell, which follows scrolling, does not cover the footer, and closes with Esc or a click elsewhere; Restore works with mouse and keyboard; light, dark and 800 px | Pass |
 | U23 | Colors in `178d2c77` | violet only on the closing balance; rows 16, 18, 19 and 22 teal (“Row may be misread”); text contrast at least 4.5 in both themes | Pass |
 | U24 | Edited values, and rule 9 (`178d2c77` gated again in the copy) | edited cells and fields are gray with “Edited · Restore”; a value that is still wrong keeps its color; Restore brings back value, color and confidences. Rule 9 marks rows 4, 17, 19 and 23 | Pass |
+| U25 | Mouse in the image | the wheel zooms at the pointer (50–600%), also with a value selected; dragging moves the page and does not select a box; a click still does | Pass |
 
 The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 
