@@ -16,7 +16,7 @@ pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_uploa
 | Code | branch `feat/m4-extraction-review`, `5b7b051` plus `opening_balance` and the check on balance rows outside the table |
 | Cases (sections 1–3) | **Pass 27 / 27 (100.0%) · Fail 0 / 27 (0.0%)** |
 | Browser checks (section 4) | **Pass 26 / 26 (100.0%) · Fail 0 / 26 (0.0%)** |
-| Manual checks (section 5) | **H1 Pass · H2 In progress** (H3 moved to M5) |
+| Manual checks (section 5) | **Pass 2 / 2 (100.0%)** (H3 moved to M5) |
 | All backend tests | 384 of 384 passed; `ruff check`, frontend type check and build pass |
 
 A case passes only if every automated test behind it passes.
@@ -112,12 +112,12 @@ The first runs led to these changes: the date order choice (U8; before, all 11 d
 
 ## 5. Manual checks
 
-**Pass 1 / 2 · In progress 1 / 2** (H3 moved to M5). These need a person's judgment or spend API credit.
+**Pass 2 / 2 (100.0%)** (H3 moved to M5). These need a person's judgment or spend API credit.
 
 | ID | Steps | Expected | Result |
 |---|---|---|---|
 | H1 | Review the five statements in the queue against their images | the boxes, colors and reasons lead you to the real errors; nothing needed is missing | **Pass**: all five approved, 2027-01-01 15:53 – 23:36 (UTC+09:00) |
-| H2 | Upload a new statement with the real API (about $0.05), then review it | it reaches the queue and can be approved | **In progress**: `178d2c77` was extracted with the real API and is in the queue (2027-01-01 23:48, UTC+09:00); approval is pending |
+| H2 | Upload a new statement with the real API (about $0.05), then review it | it reaches the queue and can be approved | **Pass**: `178d2c77` was extracted with the real API (2027-01-01 23:48) and approved (2027-01-02 01:46, UTC+09:00). It was approved without corrections, so the misread rows 16–19 and 22–23 are in the confirmed values |
 | H3 | Discard a real content duplicate | moved to **M5**: content duplicates are not detected before that | Moved to M5 |
 
 The manual review led to these changes:
