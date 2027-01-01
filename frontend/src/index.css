@@ -326,7 +326,9 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
   --mark-unsure: #ffb020; --mark-unsure-fill: rgba(255, 176, 32, 0.14);
   --mismatch-fg: #6d3fd1;
 }
-[data-theme="dark"] { --mismatch-fg: #b79cff; }
+/* Violet at 14% disappears on the dark panel. The page image stays white, so its boxes keep the light colors. */
+[data-theme="dark"] { --mismatch-fg: #c9b5ff; --mark-mismatch: #a78bfa; --mark-mismatch-fill: rgba(167, 139, 250, 0.28); }
+[data-theme="dark"] .doc-page { --mark-mismatch: #8b5cf6; --mark-mismatch-fill: rgba(139, 92, 246, 0.14); }
 
 .content:has(.page--full) { padding: 20px 24px; }
 /* No sidebar here (DESIGN_SPEC §2): the room goes to the image and the table. The theme switch floats. */
@@ -397,8 +399,9 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
 .reason--mismatch { color: var(--mismatch-fg); }
 .reason__detail { font-weight: 500; }
 
-.cell-detail { flex: none; position: sticky; top: -16px; z-index: 2; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: var(--bg-canvas); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.cell-detail__name { font-size: 13px; font-weight: 700; }
+.table-hint { margin: 0; }
+.cell-popover { position: fixed; z-index: 5; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-surface); box-shadow: var(--overlay-shadow); text-align: left; white-space: normal; }
+.cell-popover__name { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .extraction-panel .table-scroll { flex: none; }
 .edit-table { width: 100%; min-width: 716px; border-collapse: collapse; font-size: 13px; }
 .edit-table th { padding: 4px; text-align: left; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
@@ -416,6 +419,7 @@ th[aria-sort="ascending"] .sort-button__icon, th[aria-sort="descending"] .sort-b
 .cell-input::placeholder { color: var(--text-tertiary); font-style: italic; }
 .col-debit .cell-input, .col-credit .cell-input, .col-balance .cell-input { text-align: right; font-variant-numeric: tabular-nums; }
 .cell-confidence { position: relative; display: block; padding: 0 6px 4px; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--text-secondary); }
+[data-theme="dark"] .mark--mismatch .cell-confidence { color: #c3c7d0; }
 .cell-confidence .is-low { font-weight: 700; color: var(--warning-fg); }
 .col-debit .cell-confidence, .col-credit .cell-confidence, .col-balance .cell-confidence { text-align: right; }
 .col-actions .icon-button { width: 26px; }

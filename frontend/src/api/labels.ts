@@ -34,7 +34,7 @@ const REASON_TEXT: Record<string, string> = {
   required_missing: "Required field missing",
   balance_mismatch: "Balance does not add up",
   deposit_total_mismatch: "Total deposits differ from credits",
-  row_structure: "Incomplete or misplaced row",
+  row_structure: "Row may be misread",
 };
 
 export function reasonText(reason: string): string {

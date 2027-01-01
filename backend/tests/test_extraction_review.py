@@ -199,7 +199,7 @@ def test_mismatches_say_what_was_expected(client, task):
     assert {i["path"]: i["detail"] for i in found} == {
         "transactions[9].balance": "expected 502,941,139, difference +0.50",
         "transactions[10].balance": "expected 502,941,139.50, difference -0.50",
-        "balance": "last transaction has 502,941,139.50, difference -39.50",
+        "balance": "closing row has 502,941,139, difference -39",
         "deposit_amount": "credits add up to 114,000,560, difference -560",
     }
 

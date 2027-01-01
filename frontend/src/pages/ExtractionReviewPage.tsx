@@ -7,9 +7,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, documentImageUrl, getReviewTask, listReviewTasks, resolveExtraction } from "../api/client";
 import { COLUMN_NAMES, FIELD_NAMES, reasonTone, waitingDays } from "../api/labels";
 import type { Extraction, ReviewTaskDetail, RowField, StatementField } from "../api/types";
-import ConfidenceBadge from "../components/ConfidenceBadge";
 import DocumentViewer, { type Highlight } from "../components/DocumentViewer";
-import FieldEditor, { ModelValue, ReasonList } from "../components/FieldEditor";
+import FieldEditor from "../components/FieldEditor";
 import StatusBadge from "../components/StatusBadge";
 import TransactionTable from "../components/TransactionTable";
 import {
@@ -205,9 +204,6 @@ function Review({ task, extraction }: { task: ReviewTaskDetail; extraction: Extr
     return () => window.removeEventListener("keydown", onKey);
   }, [canApprove, decide]);
 
-  const selectedEvidence = selected?.includes(".") ? evidence.get(selected) : undefined;
-  const selectedRow = draft.rows.find((r) => r.key === selected?.split(".")[0]);
-
   return (
     <section className="page page--full">
       <header className="review-bar">
@@ -293,26 +289,9 @@ function Review({ task, extraction }: { task: ReviewTaskDetail; extraction: Extr
               </div>
             )}
 
-            <div className="cell-detail" aria-live="polite">
-              {selected && selectedRow && !selectedRow.removed ? (
-                <>
-                  <span className="cell-detail__name">{nameOf(selected, draft)}</span>
-                  <ConfidenceBadge evidence={selectedEvidence} />
-                  <ReasonList reasons={reasonsOf(selected)} />
-                  {selectedEvidence && !selectedEvidence.boxes.length && valueOf(selected) && (
-                    <span className="meta">No location on the page</span>
-                  )}
-                  {selectedEvidence && isEdited(selected) && (
-                    <ModelValue
-                      value={selectedEvidence.value}
-                      onRestore={() => setCell(selectedRow.key, selected.split(".")[1] as RowField, selectedEvidence.value)}
-                    />
-                  )}
-                </>
-              ) : (
-                <span className="meta">Under each value: extraction confidence · OCR confidence. Select a cell to see why it is marked.</span>
-              )}
-            </div>
+            <p className="meta table-hint">
+              Under each value: extraction confidence · OCR confidence. Select a marked cell to see why it is marked.
+            </p>
 
             <TransactionTable
               rows={draft.rows}

@@ -1,9 +1,12 @@
-// F5: editable transaction table. Each cell that needs a look is marked on its own. The
-// details of the selected cell are shown above the table, where there is room for them.
+// F5: editable transaction table. Each cell that needs a look is marked on its own; selecting
+// it opens a box next to the cell with the reasons and the model's value.
+import { useState } from "react";
+
 import { COLUMN_NAMES, reasonTone } from "../api/labels";
 import type { ExtractedValue, RowField, ValueFlag } from "../api/types";
+import CellPopover from "./CellPopover";
 import { CellConfidence } from "./ConfidenceBadge";
-import { reasonLine } from "./FieldEditor";
+import { ModelValue, ReasonList, reasonLine } from "./FieldEditor";
 import { carriedDate, cellId, ROW_FIELDS, type DraftRow, type ValueId } from "../review/draft";
 
 const ROW_TYPE_NAMES: Record<string, string> = {
@@ -27,6 +30,7 @@ interface Props {
 
 export default function TransactionTable(props: Props) {
   const { rows, isVisible } = props;
+  const [open, setOpen] = useState<ValueId | null>(null); // the cell whose box is shown
   return (
     <div className="table-scroll">
       <table className="edit-table">
@@ -44,14 +48,21 @@ export default function TransactionTable(props: Props) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => isVisible(row) && <Row key={row.key} {...props} row={row} index={i} />)}
+          {rows.map((row, i) => isVisible(row) && <Row key={row.key} {...props} row={row} index={i} open={open} setOpen={setOpen} />)}
         </tbody>
       </table>
     </div>
   );
 }
 
-function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
+interface RowProps extends Props {
+  row: DraftRow;
+  index: number;
+  open: ValueId | null;
+  setOpen: (id: ValueId | null) => void;
+}
+
+function Row({ row, index, ...p }: RowProps) {
   const number = index + 1;
   return (
     <tr className={row.removed ? "is-removed" : undefined}>
@@ -60,6 +71,9 @@ function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
         const id = cellId(row, name);
         const reasons = row.removed ? [] : p.reasonsOf(id);
         const tone = reasonTone(reasons.map((r) => r.code));
+        const evidence = p.evidence.get(id);
+        const edited = p.isEdited(id);
+        const explained = p.open === id && !row.removed && (reasons.length > 0 || (edited && evidence !== undefined));
         const common = {
           id: `value-${id}`,
           className: "cell-input",
@@ -67,16 +81,26 @@ function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
           disabled: row.removed,
           "aria-label": `Row ${number}, ${COLUMN_NAMES[name]}`,
           "aria-invalid": tone === "invalid",
-          title: reasons.map(reasonLine).join(", ") || undefined,
-          "aria-describedby": `confidence-${id}`,
-          onFocus: () => p.onSelect(id),
+          title: explained ? undefined : reasons.map(reasonLine).join(", ") || undefined,
+          "aria-describedby": `confidence-${id}${explained ? ` why-${id}` : ""}`,
+          onFocus: () => {
+            p.onSelect(id);
+            p.setOpen(id);
+          },
+          onClick: () => p.setOpen(id), // again after Escape
         };
         return (
           <td
             key={name}
             className={`col-${name}${tone ? ` mark--${tone}` : ""}`}
             data-selected={p.selected === id}
-            data-edited={p.isEdited(id)}
+            data-edited={edited}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) p.setOpen(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") p.setOpen(null);
+            }}
           >
             {name === "row_type" ? (
               <select {...common} onChange={(e) => p.onChange(row.key, name, e.target.value)}>
@@ -96,7 +120,27 @@ function Row({ row, index, ...p }: Props & { row: DraftRow; index: number }) {
                 onChange={(e) => p.onChange(row.key, name, e.target.value)}
               />
             )}
-            {!row.removed && <CellConfidence id={`confidence-${id}`} evidence={p.evidence.get(id)} />}
+            {!row.removed && <CellConfidence id={`confidence-${id}`} evidence={evidence} />}
+            {explained && (
+              <CellPopover id={`why-${id}`} anchorId={`value-${id}`} preferAbove={name === "row_type"}>
+                <span className="cell-popover__name">
+                  Row {number} · {COLUMN_NAMES[name]}
+                </span>
+                <ReasonList reasons={reasons} />
+                {evidence && !evidence.boxes.length && evidence.value && name !== "row_type" && (
+                  <span className="meta">No location on the page</span>
+                )}
+                {evidence && edited && (
+                  <ModelValue
+                    value={evidence.value}
+                    onRestore={() => {
+                      p.onChange(row.key, name, evidence.value);
+                      document.getElementById(`value-${id}`)?.focus(); // the button disappears
+                    }}
+                  />
+                )}
+              </CellPopover>
+            )}
           </td>
         );
       })}

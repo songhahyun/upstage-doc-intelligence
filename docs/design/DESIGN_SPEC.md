@@ -60,7 +60,7 @@ Bar / dot colors (not text): success `#03B26C`, warning `#FFB020`, error `#F0445
 | `accent.text` | `#1B64DA` | `#6AA8FF` | Links, active nav text |
 | `accent.soft` | `#E8F3FF` | `#1A2A47` | Active nav bg, secondary button bg |
 | `on.accent` | `#FFFFFF` | `#FFFFFF` | Text on primary button |
-| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up `#8B5CF6`, each with a 14% fill | same | Bounding boxes on the original document |
+| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up `#8B5CF6`, each with a 14% fill | same on the page image, which stays white; on the dark panel (cells, fields, legend) “does not add up” is `#A78BFA` with a 28% fill, because 14% violet is hard to see there | Bounding boxes on the original document |
 
 The original document page in the Review viewer stays **white with dark text in both themes** (it represents paper).
 
@@ -141,7 +141,7 @@ Only bank statements reach this screen for field review (class reviews use a sim
 - Top bar: back to summary, file name, meta (Bank statement · n fields need review), document pager (“1 of 2”, prev / next).
 - **Left: original document viewer** — zoom control, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review are colored by kind of reason, with a legend. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
 - **Right: Extracted fields panel** — filter chips `All 5` / `Needs review 2`; fields: Account holder, Account number, Balance, Total deposits, Bank name — each with label, IE confidence (`high` / `low`), OCR confidence %, editable input. Fields that need review get warning tint + the reason (e.g. “Value differs from the OCR text”, “Total deposits differ from the sum of credits”).
-- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; each value has its two confidences under it in small type (`High · 99.2%`, low ones in the warning color); a line above the table shows the reasons of the selected cell. Rows can be removed, restored and inserted.
+- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; each value has its two confidences under it in small type (`High · 99.2%`, low ones in the warning color); selecting a marked or edited cell opens a small box right next to it with the reasons and the model value, so they stay in view in a long table. Rows can be removed, restored and inserted.
 - Footer: **Discard** (only when every transaction already exists), **Undo all changes**, **Approve & next** (primary, `Ctrl+Enter`; blocked while a value fails format validation).
 
 ### 5. History

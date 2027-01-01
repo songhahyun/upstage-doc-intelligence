@@ -11,13 +11,13 @@ pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_uploa
 
 | | |
 |---|---|
-| Automated tests run at | 2027-01-01 23:39:16 – 23:40:18 (UTC+09:00) |
-| Browser checks run at | 2027-01-01 23:42:08 – 23:43:35 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `d2a13e4` |
+| Automated tests run at | 2027-01-02 00:28:27 – 00:29:10 (UTC+09:00) |
+| Browser checks run at | 2027-01-02 00:33:21 – 00:34:46 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `b132c26` |
 | Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
-| Browser checks (section 4) | **Pass 20 / 20 (100.0%) · Fail 0 / 20 (0.0%)** |
+| Browser checks (section 4) | **Pass 22 / 22 (100.0%) · Fail 0 / 22 (0.0%)** |
 | Manual checks (section 5) | **Not run: 0 of 3** |
-| All backend tests | 367 of 367 passed; `ruff check`, frontend type check and build pass |
+| All backend tests | 371 of 371 passed; `ruff check`, frontend type check and build pass |
 
 A case passes only if every automated test behind it passes.
 
@@ -72,14 +72,14 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 
 ## 4. Browser checks on real samples
 
-**Pass 20 / 20 (100.0%)**
+**Pass 22 / 22 (100.0%)**
 
-Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. Two of the five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
+Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
 | ID | Case | Actual | Result |
 |---|---|---|---|
 | U1 | Open all five statements | image shown; every value flagged as read uncertainly has its box. Values marked: `d8fd426d` 6, `e48345c0` 2, `eb2c4fab` 18, `f0bf7427` 22, `d1243862` 9 | Pass |
-| U2 | Select row 26 of 28 | image zooms to 164% and scrolls to the word; the details stay visible | Pass |
+| U2 | Select row 26 of 28 | image zooms to 164% and scrolls to the word; the cell stays selected | Pass |
 | U3 | Click a box in the image | its input gets the focus, even if the filter was hiding it | Pass |
 | U4 | Filter "Needs review" | `d8fd426d`: 2 of 5 fields, 2 of 7 rows | Pass |
 | U5 | Type an invalid amount | Approve is disabled, `Ctrl+Enter` does nothing; Restore brings the model value back | Pass |
@@ -97,7 +97,9 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U17 | Script errors on any page | none | Pass |
 | U18 | Days waited, for tasks 1, 25 and 73 hours old | “Less than a day”, “1 day”, “3 days” in the queue, and on the review page; the queue table fits at 1280 and 1440 px | Pass |
 | U19 | Confidence under each transaction value, in all five statements | 362 cells match the API; 16 low values marked; none under empty cells | Pass |
-| U20 | `d1243862`: balances that do not add up | the computed value and the difference are shown for all 8 rows and the statement balance. The statement itself prints these numbers; nothing was misread | Pass |
+| U20 | `d1243862`: balances that do not add up | the computed value and the difference are shown for all 8 rows. The statement balance equals the closing row and is not marked. The statement itself prints these numbers; nothing was misread | Pass |
+| U21 | `178d2c77`: page 1 of 4, balances printed once a day | the statement balance is not marked; the closing row is (expected 680.46, printed 1,164.53). Row 16 (no description) and row 19 (two transactions merged) are marked | Pass |
+| U22 | Reasons of a marked cell | open in a box next to the cell, which follows scrolling, does not cover the footer, and closes with Esc or a click elsewhere; Restore works with mouse and keyboard; light, dark and 800 px | Pass |
 
 The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 
@@ -120,6 +122,15 @@ To run H1: start the backend and the frontend, open `http://localhost:5173/revie
 - **Cause.** `BlobStore` checked that a file stays in its folder with `Path.resolve()`, which reads the disk. On Windows the answer can change form while another thread is creating the folder, and a valid file was refused. It affects documents that are extracted together while the folder does not exist yet.
 - **Reproduced.** 150 rounds of four simultaneous first writes gave 15 to 21 errors in each of three runs.
 - **Fix.** The paths are compared as text, without reading the disk. The same test then passed in all repeats (X4).
+
+## B2: statement balance compared with the wrong row
+
+Found in manual review of `178d2c77`: Balance and the closing row both read £1,164.53, yet Balance was marked with “last transaction has 682.12”.
+
+- **Cause.** The check ignored the closing row and used the last transaction *with a printed balance*. A later debit of 1.66 without a balance was left out. For the same reason, rows were only compared when two neighbors both had a balance, so most of this statement was never checked.
+- **Fix.** Amounts of rows without a balance are carried on to the next printed balance. The statement balance must equal the closing row or the balance after the last transaction (rule 6 in [design.md F4](design.md#f4--confidence-gate-and-validation)).
+- **Effect.** Old and new rules were compared on all stored extractions. `178d2c77` has 7 balances checked instead of 1, and only its closing row is marked, because the end balance belongs to page 4. In the other statements no value is newly marked.
+- **Still not visible to any rule.** Row 17 of this statement has the description of the row above. Descriptions read one line off are found only through the rows at the ends of the shift: one without a description (new in rule 8) and one without an amount.
 
 ## Known limits
 

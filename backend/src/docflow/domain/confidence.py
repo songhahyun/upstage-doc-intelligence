@@ -24,6 +24,7 @@ from docflow.domain.validators import (
     check_formats,
     check_required,
     check_rows,
+    closing_row_balance,
     reconcile_running_balance,
 )
 
@@ -158,9 +159,9 @@ def _balance_problems(
     }
     closing = check_closing_balance(parse_amount(fields.get("balance")), rows, recon.order)
     if closing.ok is False:
-        problems["balance"] = _difference(
-            "last transaction has", closing.computed, closing.printed
-        )
+        has_row = closing_row_balance(rows) is not None
+        label = "closing row has" if has_row else "transactions end at"
+        problems["balance"] = _difference(label, closing.computed, closing.printed)
     return problems
 
 
