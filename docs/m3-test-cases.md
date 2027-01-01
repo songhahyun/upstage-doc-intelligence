@@ -13,10 +13,10 @@ Fixtures in `backend/tests/fixtures/upstage/` are two recorded statements with n
 
 | | |
 |---|---|
-| Run at | 2027-01-01 11:45:17 – 11:45:32 (UTC+09:00) |
-| Code | `b3ceabf` plus the X10 test fix and the `429` fix (not committed yet) |
+| Run at | 2027-01-01 12:22:54 – 12:23:12 (UTC+09:00) |
+| Code | `c156396` plus the row type and newest-first changes (not committed yet) |
 | Cases (sections 1–4) | **Pass 33 / 33 (100.0%) · Fail 0 / 33 (0.0%)** |
-| Automated tests | 101 of 101 passed |
+| Automated tests | 105 of 105 passed |
 
 A case passes only if every automated test behind it passes. Section 5, the manual check with the real API, has its own results: 3 of 4 passed.
 
@@ -24,7 +24,7 @@ Previous run: 2026-12-29 16:27:45 – 16:28:18 (UTC+09:00), `b3ceabf`, 32 of 33 
 
 ## 1. Gate rules (`test_gate.py`)
 
-**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 49 of 49 automated tests passed.
+**Pass 8 / 8 (100.0%) · Fail 0 / 8 (0.0%)** — 52 of 52 automated tests passed.
 
 | ID | Rule | Must be reviewed | Must not be reviewed | Result |
 |---|---|---|---|---|
@@ -35,11 +35,11 @@ Previous run: 2026-12-29 16:27:45 – 16:28:18 (UTC+09:00), `b3ceabf`, 32 of 33 
 | G5 | Required fields | empty owner, account number or balance; masked account number (`XXXXXXXX1284`); balance `-` | empty `deposit_amount` or `bank_name` | Pass |
 | G6 | Running balance | credit read as a debit; statement balance differs from the last row | newest-first order; rows without balances (skipped) | Pass |
 | G7 | Deposit total | total differs from the credits; total above 0 with no credit | no total printed (skipped); total 0 with no credit | Pass |
-| G8 | Row structure | opening or closing row without a balance; footer read as a row; row after the closing row | complete table | Pass |
+| G8 | Row structure | opening or closing row without a balance; footer read as a row; row after the closing row (newest-first: above it) | complete table; newest-first with the closing row on top | Pass |
 
 ## 2. API clients (`test_extract_clients.py`)
 
-**Pass 6 / 6 (100.0%) · Fail 0 / 6 (0.0%)** — 29 of 29 automated tests passed.
+**Pass 6 / 6 (100.0%) · Fail 0 / 6 (0.0%)** — 30 of 30 automated tests passed.
 
 | ID | Case | Expected | Result |
 |---|---|---|---|
@@ -144,6 +144,6 @@ What to improve, from these results:
 
 1. **Dates (a parser gap, not a strict rule).** `11/18/2021` (month first) and `29-Nov-2017` are not understood: 21 of the 80 flagged values. Month-first dates also hide an error: `12/01/2021` is read as 12 January and passes. The order should be decided per statement.
 2. **Partial statements.** Skip the closing-balance and deposit-total checks when the page is one of several ("Page 1 of 4"). This alone would auto-approve `e48345c0`.
-3. **Newest-first statements.** "A row after the closing row" (rule 8) assumes oldest first. Use the order the running-balance check finds, and treat a row with a debit or credit as a transaction even when IE labels it `closing`. This caused 10 false flags on `f0bf7427`.
+3. **Newest-first statements (fixed 2027-01-01).** IE labeled a row with a debit `closing`, and rule 8 assumed oldest first: 10 false flags on `f0bf7427`. A row with a debit or credit is now always a transaction, and on a newest-first statement rule 8 looks for transactions above the closing row instead of below it.
 4. **Do not relax the running-balance check on these results.** Apart from the mislabeled row of `f0bf7427` and the partial pages in item 2, the mismatches checked by hand (`d1243862`, `eb2c4fab`, `4f5e611a`) are printed that way in the image.
 5. **Test data.** Most of these samples are templates or partial pages, so this review rate does not predict the rate on real statements. Measure it in M8 on labeled statements, together with the false-pass rate.

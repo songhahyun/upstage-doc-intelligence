@@ -302,3 +302,30 @@ def test_flag_details_never_contain_values():
 def test_parse_amount_helper():
     assert parse_amount("1,300.00") == Decimal("1300.00")
     assert parse_amount("Banking") is None
+
+
+def test_newest_first_statement_with_top_row_labeled_closing_passes():
+    def change(s: Statement) -> None:
+        s.rows = [
+            s.row("closing", "3 Jan 24", "Rent", debit="200.00", balance="1,300.00"),
+            s.row("transaction", "2 Jan 24", "Salary", credit="500.00", balance="1,500.00"),
+        ]
+
+    assert check(change) == {}
+
+
+def newest_first(s: Statement) -> None:
+    s.rows.reverse()  # closing row at the top, opening row at the bottom
+
+
+def test_newest_first_statement_with_the_closing_row_on_top_passes():
+    assert check(newest_first) == {}
+
+
+def test_newest_first_transaction_above_the_closing_row_is_reviewed():
+    def change(s: Statement) -> None:
+        newest_first(s)
+        s.rows.insert(0, s.row("transaction", "1 Feb 24", "Fee", debit="100.00", balance="1,200.00"))
+        s.fields["balance"] = "1,200.00"
+
+    assert check(change) == {"transactions[0].description": ["row_structure"]}

@@ -53,7 +53,16 @@ def test_row_type_reads_the_date_cell_too():
     assert rows[0]["row_type"] == "closing"
 
 
-def test_model_row_type_wins_and_money_rows_stay_transactions():
+def test_money_rows_are_transactions_even_if_the_model_disagrees():
+    rows = prepare_rows([
+        row("03/05/2018", "Ledger charges", debit="1.00", balance="0.00", row_type="closing"),
+        row("07-May-2018", "Interest", credit="13:00", balance="1707.30", row_type="closing"),
+        row("", "Balance Forward", debit="0.00", credit="-", balance="419.08", row_type="transaction"),
+    ], amount)
+    assert [r["row_type"] for r in rows] == ["transaction", "transaction", "opening"]
+
+
+def test_labels_and_money_rows():
     rows = prepare_rows([
         row("", "Closing Balance", balance="10", row_type="closing"),
         row("1 Jan", "Closing balance adjustment", debit="5", balance="5"),

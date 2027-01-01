@@ -236,7 +236,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 | `bank_name` | string | no | no (stored on `accounts`; not part of the account key) |
 | `transactions[]` | `row_type` (`opening` / `transaction` / `closing`), `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
 
-Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. The schema keeps document-level fields flat: IE allows no object at the first level.
+Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. Our code sets the final `row_type`, in this order: (1) a row whose `debit` or `credit` is not empty and not zero is a `transaction`, even if the amount is unreadable; (2) otherwise a known label ("Opening Balance", "Balance B/F", "Closing Balance", …) makes it `opening` or `closing`; (3) otherwise IE's `row_type` is used, or `transaction` if IE gave none. When our rules overrule IE, its confidence for that `row_type` is dropped. The schema keeps document-level fields flat: IE allows no object at the first level.
 
 **Behavior.**
 
@@ -264,7 +264,7 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 |---|---|---|---|
 | 1 | IE confidence | Required | always |
 | 2 | OCR confidence | Conditional | the value is not empty and OCR words are found at its location |
-| 3 | Grounding | Conditional | the value is not empty and was read from the page (not a carried-down date or an inferred `row_type`) |
+| 3 | Grounding | Conditional | the value is not empty and was read from the page (not a carried-down date or a `row_type`) |
 | 4 | Format | Conditional | the value is not empty |
 | 5 | Required fields | Required | always |
 | 6 | Running balance | Conditional | consecutive rows both have a balance; the closing check needs the statement `balance` and a last-row balance |
@@ -278,7 +278,7 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 5. **Required field missing:** `owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked.
 6. **Running-balance mismatch:** for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
 7. **Deposit-total mismatch:** `deposit_amount` must equal the sum of `credit` over the `transaction` rows (tolerance 0.01); a mismatch flags `deposit_amount`. A total above 0 with no extracted credit is also a mismatch, because the credits were probably missed. When `deposit_amount` is empty the rule is skipped, and the field is never filled with the computed sum. Rule 6 does not use `deposit_amount`, so it cannot catch a wrong total.
-8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row after the `closing` row.
+8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row below the `closing` row, or above it when the statement is newest-first. It counts as newest-first only if rule 6 picks the reversed order and more than half of the balances it checks add up that way; otherwise the rows are taken as oldest-first.
 
 A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons: one code per rule (`GateFlag` in `domain/enums.py`), and each flagged value keeps its own codes in `extracted_fields`.
 

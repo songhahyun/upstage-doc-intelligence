@@ -43,20 +43,21 @@ class Transaction(BaseModel):
 
 
 def infer_row_type(row_type: object, description: object, has_amount: bool) -> RowType:
-    """Use the model's row_type when valid; otherwise infer it from the description.
+    """Decide the row type: our rules first, the model's answer only for unclear rows.
 
-    A row that moves money is always a transaction, whatever its wording.
+    1. A row that moves money (`has_amount`) is a transaction, whatever its wording.
+    2. Otherwise a known balance label makes it an opening or closing row.
+    3. Otherwise the model's row_type, if valid: it understands labels we do not list.
     """
+    if has_amount:
+        return "transaction"
+    text = str(description or "")
+    if _OPENING.search(text):
+        return "opening"
+    if _CLOSING.search(text):
+        return "closing"
     value = str(row_type or "").strip().lower()
-    if value in ROW_TYPES:
-        return value  # type: ignore[return-value]
-    if not has_amount:
-        text = str(description or "")
-        if _OPENING.search(text):
-            return "opening"
-        if _CLOSING.search(text):
-            return "closing"
-    return "transaction"
+    return value if value in ROW_TYPES else "transaction"  # type: ignore[return-value]
 
 
 class BankStatementFields(BaseModel):

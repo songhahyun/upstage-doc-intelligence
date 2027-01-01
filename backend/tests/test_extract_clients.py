@@ -98,6 +98,18 @@ def test_filled_in_date_and_row_type_have_no_model_confidence(upstage):
     assert result.confidences == {"transactions[1].credit": "low"}
 
 
+def test_overruled_row_type_has_no_model_confidence(upstage):
+    leaf = {"_value": "", "confidence": "low", "page": -1, "word_coordinates": []}
+    rows = [{"row_type": "closing", "debit": "1"}, {"row_type": "closing", "balance": "2"}]
+    args = {"transactions": [{"row_type": leaf}, {"row_type": leaf}]}
+    upstage.routes["extract"].mock(
+        return_value=ie_response({"transactions": rows}, json.dumps(args))
+    )
+    result, _ = call("extract")
+    assert [r["row_type"] for r in result.rows] == ["transaction", "closing"]
+    assert result.confidences == {"transactions[1].row_type": "low"}
+
+
 def test_repr_hides_personal_data(upstage):
     result, _ = call("extract")
     ocr, _ = call("ocr")

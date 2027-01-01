@@ -3,9 +3,9 @@
 IE returns table rows as printed. Two rules from evals/LABELING.md are applied
 here so the pipeline and the evals see the same rows:
 
-- every row gets a valid `row_type`, inferred from the date and description
-  cells when the model gives none (an "End balance" label can sit in the date
-  column);
+- every row gets a valid `row_type`: from its amounts, then from the label in its
+  date and description cells (an "End balance" label can sit in the date
+  column), then from the model (bank_statement.infer_row_type);
 - a transaction row that prints no date takes the date of the nearest
   transaction row above it, and is marked `date_carried` because no word on
   the page backs that date. A row with no amount at all takes no date: it is
@@ -19,7 +19,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from docflow.domain.bank_statement import Transaction, infer_row_type
-from docflow.domain.parsing import parse_amount, parse_date
+from docflow.domain.parsing import is_empty_amount, parse_amount, parse_date
 
 
 def _is_blank(value: object) -> bool:
@@ -33,7 +33,11 @@ def prepare_rows(
     out: list[dict] = []
     last_date: object = None
     for row in rows:
-        moved = any(parse_amount(row.get(k)) not in (None, 0) for k in ("debit", "credit"))
+        # An unreadable amount ("13:00") still means that money moved.
+        moved = any(
+            not is_empty_amount(row.get(k)) and parse_amount(row.get(k)) != 0
+            for k in ("debit", "credit")
+        )
         label = " ".join(
             str(row.get(k)) for k in ("date", "description") if not _is_blank(row.get(k))
         )

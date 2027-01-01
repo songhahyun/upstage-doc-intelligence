@@ -17,6 +17,11 @@ class ReconcileResult:
     checked: int
     mismatches: list[int]  # indexes into the original (as printed) row list
 
+    @property
+    def newest_first(self) -> bool:
+        """Reversed, and most balances add up that way. When few do, `order` is a guess."""
+        return self.order == "reversed" and 2 * len(self.mismatches) < self.checked
+
 
 def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, list[int]]:
     """Check rows assuming they are in chronological order.
@@ -139,19 +144,25 @@ def check_required(fields: dict) -> dict[str, str]:
     return problems
 
 
-def check_rows(rows: list[dict]) -> dict[str, str]:
+def check_rows(rows: list[dict], *, newest_first: bool = False) -> dict[str, str]:
     """Rule 8, row structure: rows that are missing what their row type needs.
 
     - an opening or closing row without a balance: the balance is the point of
       the row (an "End balance" amount the model attached to the row above);
     - a transaction row with no amount at all: more likely a footer or a notice
       read as a row than a transaction;
-    - a transaction row after the closing row: nothing follows the end balance.
+    - a transaction row on the wrong side of the closing row: nothing follows the
+      end balance. It must not be below it, or above it when the
+      newest row is printed first (ReconcileResult.newest_first).
     Rows are as prepare_rows returns them.
     """
     problems: dict[str, str] = {}
+    misplaced = f"row {'above' if newest_first else 'after'} the closing row"
     closed = False
-    for i, row in enumerate(rows):
+    chronological = list(enumerate(rows))
+    if newest_first:
+        chronological.reverse()
+    for i, row in chronological:
         row_type = row.get("row_type", "transaction")
         if row_type in ("opening", "closing") and is_empty_amount(row.get("balance")):
             problems[f"transactions[{i}].balance"] = f"{row_type} row without a balance"
@@ -159,7 +170,7 @@ def check_rows(rows: list[dict]) -> dict[str, str]:
             if all(is_empty_amount(row.get(col)) for col in _ROW_AMOUNTS):
                 problems[f"transactions[{i}].description"] = "row without any amount"
             elif closed:
-                problems[f"transactions[{i}].description"] = "row after the closing row"
+                problems[f"transactions[{i}].description"] = misplaced
         closed = closed or row_type == "closing"
     return problems
 

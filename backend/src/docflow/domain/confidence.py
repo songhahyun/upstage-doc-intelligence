@@ -16,6 +16,7 @@ from docflow.domain.grounding import Grounding, ground
 from docflow.domain.parsing import is_empty_amount, parse_amount
 from docflow.domain.statement_rows import to_transactions
 from docflow.domain.validators import (
+    ReconcileResult,
     check_closing_balance,
     check_deposit_total,
     check_formats,
@@ -113,15 +114,15 @@ def evaluate(result: ExtractionResult, ocr: OcrResult, tau_ocr: float) -> GateDe
 
     add_all(GateFlag.INVALID_FORMAT, check_formats(result.fields, result.rows))
     add_all(GateFlag.REQUIRED_MISSING, check_required(result.fields))
-    add_all(GateFlag.BALANCE_MISMATCH, _balance_problems(result))
+    recon = reconcile_running_balance(to_transactions(result.rows))
+    add_all(GateFlag.BALANCE_MISMATCH, _balance_problems(result, recon))
     add_all(GateFlag.DEPOSIT_TOTAL_MISMATCH, _deposit_problems(result))
-    add_all(GateFlag.ROW_STRUCTURE, check_rows(result.rows))
+    add_all(GateFlag.ROW_STRUCTURE, check_rows(result.rows, newest_first=recon.newest_first))
     return GateDecision(dict(flags), groundings)
 
 
-def _balance_problems(result: ExtractionResult) -> dict[str, str]:
+def _balance_problems(result: ExtractionResult, recon: ReconcileResult) -> dict[str, str]:
     rows = to_transactions(result.rows)
-    recon = reconcile_running_balance(rows)
     problems = {cell_path(i, "balance"): "running balance does not add up" for i in recon.mismatches}
     if check_closing_balance(parse_amount(result.fields.get("balance")), rows, recon.order).ok is False:
         problems["balance"] = "differs from the balance of the last transaction"

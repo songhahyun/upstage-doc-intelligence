@@ -191,15 +191,16 @@ def parse_response(body: dict[str, Any]) -> ExtractionResult:
         # Values without evidence: the gate finds no location and sends them to review.
         locations, confidences = {}, {}
 
-    # A date or row type we filled in is not the model's, and neither is its confidence.
-    for i, row in enumerate(printed):
+    # A date or row type we set ourselves is not the model's, and neither is its confidence.
+    rows = prepare_rows(printed, parse_amount)
+    for i, (row, prepared) in enumerate(zip(printed, rows, strict=True)):
         for name in ("date", "row_type"):
-            if not row[name].strip():
+            if row[name].strip().lower() != prepared[name].strip().lower():
                 confidences.pop(cell_path(i, name), None)
 
     return ExtractionResult(
         fields={name: _text(content.get(name)) for name in STATEMENT_FIELDS},
-        rows=prepare_rows(printed, parse_amount),
+        rows=rows,
         confidences=confidences,
         locations=locations,
         raw=body,

@@ -3,6 +3,7 @@ from decimal import Decimal as D
 
 from docflow.domain.bank_statement import Transaction
 from docflow.domain.validators import (
+    ReconcileResult,
     check_formats,
     check_required,
     check_rows,
@@ -100,7 +101,10 @@ def test_totals_ignore_summary_rows():
 def test_infer_row_type():
     from docflow.domain.bank_statement import infer_row_type
 
-    assert infer_row_type("closing", "anything", False) == "closing"
+    assert infer_row_type("closing", "Service charge", True) == "transaction"  # money moved
+    assert infer_row_type("transaction", "Opening balance", False) == "opening"  # known label
+    assert infer_row_type("opening", "BRIGHT FORWARD", False) == "opening"  # the model knows
+    assert infer_row_type(" Closing ", "Balance Received Forward", False) == "closing"
     assert infer_row_type("", "Balance B/F", False) == "opening"
     assert infer_row_type(None, "Start balance", False) == "opening"
     assert infer_row_type("summary", "End balance", False) == "closing"
@@ -169,3 +173,20 @@ def test_rows_of_a_complete_table_pass():
         {"row_type": "closing", "balance": "1,005.00"},
     ]
     assert check_rows(rows) == {}
+
+
+def test_row_on_the_wrong_side_of_the_closing_row():
+    tx = {"row_type": "transaction", "debit": "1"}
+    closing = {"row_type": "closing", "balance": "5"}
+    rows = [tx, closing, tx]
+    assert check_rows(rows) == {"transactions[2].description": "row after the closing row"}
+    assert check_rows(rows, newest_first=True) == {
+        "transactions[0].description": "row above the closing row"
+    }
+
+
+def test_newest_first_needs_most_balances_to_add_up():
+    assert ReconcileResult("reversed", 10, [3]).newest_first
+    assert not ReconcileResult("reversed", 18, list(range(17))).newest_first  # a guess
+    assert not ReconcileResult("as_printed", 10, []).newest_first
+    assert not ReconcileResult("unchecked", 0, []).newest_first
