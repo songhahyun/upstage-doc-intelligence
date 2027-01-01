@@ -1,7 +1,7 @@
 """SQLAlchemy models (docs/design.md, section 3).
 
-M1 defines `batches`, `documents` and `api_calls`; M2 adds `review_tasks`.
-The remaining tables (extracted_fields, accounts, transactions, processing_events) are
+M1 defines `batches`, `documents` and `api_calls`; M2 adds `review_tasks`; M3
+adds `extracted_fields`. The remaining tables (accounts, transactions, processing_events) are
 added with the milestones that use them. Keep docs/database.md in step with this file.
 """
 from __future__ import annotations
@@ -11,12 +11,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
+    Text,
     TypeDecorator,
     text,
 )
@@ -145,3 +147,29 @@ class ReviewTask(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     document: Mapped[Document] = relationship()
+
+
+class ExtractedField(Base):
+    """One extracted statement field or transaction cell with its evidence (F3/F4).
+
+    `value_display` holds the masked value for PII fields; raw values stay in the
+    temporary blob store.
+    """
+
+    __tablename__ = "extracted_fields"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(16))
+    field_name: Mapped[str] = mapped_column(String(32))
+    row_index: Mapped[int | None] = mapped_column(Integer)
+    value_display: Mapped[str] = mapped_column(Text, default="")
+    is_pii: Mapped[bool] = mapped_column(Boolean, default=False)
+    ie_confidence: Mapped[str | None] = mapped_column(String(8))
+    ocr_confidence: Mapped[float | None] = mapped_column(Float)
+    bbox_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    grounded: Mapped[bool | None] = mapped_column(Boolean)
+    validation_flags_json: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    human_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

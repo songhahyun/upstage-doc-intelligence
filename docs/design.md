@@ -81,7 +81,7 @@ Users upload a batch of document images. The system must:
 | Backend | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0 |
 | HTTP client | httpx (async), retry/backoff wrapper |
 | DB | SQLite by default; Postgres-compatible schema |
-| Concurrency | asyncio tasks per document, bounded by `MAX_CONCURRENCY` semaphore; state persisted in DB so a restart can resume |
+| Concurrency | a thread per document, bounded by one `MAX_CONCURRENCY` semaphore for the whole server process (uploads, review decisions and retries share it); state persisted in DB so a restart can resume |
 | Frontend | React + TypeScript + Vite, React Router, TanStack Query, Recharts |
 | Tests | pytest, respx (HTTP mocking), TypeScript typecheck |
 | Config | `pydantic-settings` + `.env`; rate card in `config/pricing.yaml` |
@@ -210,7 +210,7 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 - Otherwise `cls_label_final = cls_label_model`, `cls_label_source = model`.
 - Final label `bank_statement` → continue to F3; any other label → `DONE_UNSUPPORTED` (tagged, no OCR/IE call, which saves cost).
 - A human-assigned label sets `cls_label_source = human` and resumes the pipeline. Besides the four labels, the reviewer can pick `others` ("none of these") for an image that is not one of the four types; it ends in `DONE_UNSUPPORTED`.
-- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time. A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
+- Classification starts in the background right after an upload, at most `MAX_CONCURRENCY` documents at a time over all uploads. Calls are spaced to 1.5 per second (the API allows 100 per minute). A document is claimed with a conditional status update before work starts, so it is classified once even if two runs overlap.
 - HTTP 429, 5xx, timeouts and network errors are retried (`UPSTAGE_MAX_ATTEMPTS`, exponential backoff from `UPSTAGE_RETRY_BACKOFF_SECONDS`); other 4xx fail at once. A failure sets `FAILED` with `failed_stage = classify` and an `error_code` (`classify_http_<status>`, `classify_timeout`, `classify_network_error`, `classify_bad_response`, `missing_api_key`, `image_missing`, `internal_error`); `POST /api/documents/{id}/retry` classifies it again.
 
 **Interfaces.** `clients/upstage_classify.py` (`classify(image) -> ClassificationResult(label, confidence, raw)`), `domain/classification_policy.py` (`route(result, tau_cls) -> Route`).
@@ -236,14 +236,15 @@ Alerts use `role="alert"`, remain visible until dismissed, and are counted in th
 | `bank_name` | string | no | no (stored on `accounts`; not part of the account key) |
 | `transactions[]` | `row_type` (`opening` / `transaction` / `closing`), `date`, `description`, `debit`, `credit`, `balance` | description may contain counterparty names (see §7) | rows optional |
 
-Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. The schema keeps document-level fields flat: IE allows no object at the first level.
+Amounts are requested from IE as **strings, as printed** (a `number` type turns blank cells into `0`) and parsed into decimals by our code. IE returns opening and closing balance rows inside `transactions[]`; they are kept with a `row_type` so the running-balance check can start from the opening balance, and only `transaction` rows are persisted. Our code sets the final `row_type`, in this order: (1) a row whose `debit` or `credit` is not empty and not zero is a `transaction`, even if the amount is unreadable; (2) otherwise a known label ("Opening Balance", "Balance B/F", "Closing Balance", …) makes it `opening` or `closing`; (3) otherwise IE's `row_type` is used, or `transaction` if IE gave none. When our rules overrule IE, its confidence for that `row_type` is dropped. The schema keeps document-level fields flat: IE allows no object at the first level.
 
 **Behavior.**
 
-1. Call Upstage OCR → words with text, confidence, bounding box.
+1. Call Upstage OCR → words with text, confidence, bounding box. OCR runs first because it is the cheaper call: if it fails, no extraction is paid for. Calls are spaced to the API limits (OCR 3 per second, IE 1 per second).
 2. Call Upstage Information Extract (model `information-extract`, `mode: standard`) with the schema and `extra_body={"location": true, "location_granularity": "word", "confidence": true}`. Locations and confidence come back in `tool_calls[0].function.arguments` (a JSON string) mirroring the schema, **one entry per field and per transaction cell**: `_value`, `confidence` (`high` / `low`), `page` (1-based) and `word_coordinates` (one 4-point box per word, 0–1 relative to the page). Unprinted values have no word boxes. See [api-notes.md §2](api-notes.md#2-information-extract).
 3. Build a normalized `ExtractionResult`: for every field/cell, `value`, `ie_confidence`, word bounding boxes. OCR boxes are in pixels, so a coordinate adapter divides them by the page width and height (OCR `pages[].id` is 0-based) before they are compared with IE boxes.
-4. Store raw result in the blob store; store masked/non-PII values and confidences in `extracted_fields`.
+4. Store the raw OCR and IE responses in the blob store (`extractions/<document_id>.json`); store masked/non-PII values and confidences in `extracted_fields`.
+5. A failed call sets `FAILED` with `failed_stage = extract` and an `error_code` (`ocr_…` or `extract_…` followed by `http_<status>`, `timeout`, `network_error` or `bad_response`; or `missing_api_key`, `image_missing`, `internal_error`). A retry runs both calls again.
 
 **Interfaces.** `clients/upstage_ocr.py`, `clients/upstage_extract.py`, `pipeline/steps/extract.py`.
 
@@ -257,22 +258,35 @@ Amounts are requested from IE as **strings, as printed** (a `number` type turns 
 
 **Goal.** Decide automatically whether an extraction can be accepted, using signals that do not all come from the same model.
 
-**Rule.** A field or transaction cell `needs_review` if any of:
+**Rules.** A field or transaction cell `needs_review` if any rule below fires. A **required** rule runs on every extraction. A **conditional** rule runs only when the values it needs exist; otherwise it is skipped, and a skipped rule never sends anything to review.
 
-1. `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
-2. matched OCR word confidence `< τ_ocr`
-3. **grounding mismatch** — the extracted value does not match the OCR text inside its bounding box (after normalization)
-4. format validation failure (account number format, amount parseable and non-negative, valid date, non-empty name). A masked account number (runs of `•`, `*` or `X`) counts as missing, so it is reviewed and never becomes an account key.
-5. required field missing (`owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked)
-6. **running-balance mismatch** — for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+| # | Rule | Type | Runs when |
+|---|---|---|---|
+| 1 | IE confidence | Required | always |
+| 2 | OCR confidence | Conditional | the value is not empty and OCR words are found at its location |
+| 3 | Grounding | Conditional | the value is not empty and was read from the page (not a carried-down date or a `row_type`) |
+| 4 | Format | Conditional | the value is not empty |
+| 5 | Required fields | Required | always |
+| 6 | Running balance | Conditional | consecutive rows both have a balance; the closing check needs the statement `balance` and a last-row balance |
+| 7 | Deposit total | Conditional | `deposit_amount` is present and readable as an amount |
+| 8 | Row structure | Required | always, on every row of `transactions[]` |
 
-A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons.
+1. **IE confidence:** `ie_confidence == "low"` (IE confidence is categorical and its threshold is undisclosed, so there is no `τ_ie`). An empty optional field is not reviewed for this reason alone.
+2. **OCR confidence:** the lowest matched OCR word confidence is `< τ_ocr`.
+3. **Grounding mismatch:** the extracted value does not match the OCR text inside its bounding box (after normalization). A non-empty value with no location, or with no OCR words at its location, cannot be checked and is reviewed.
+4. **Format validation failure:** account number format, amount parseable and non-negative (a balance may be negative), valid date, non-empty name. A masked account number (runs of `•`, `*` or `X`) counts as missing, so it is reviewed and never becomes an account key. Numeric dates (`12/01/2021`) are read day first or month first **per statement**: a number above 12 anywhere in the date column settles it, otherwise the order in which the table is sorted by date. If neither does, the affected dates are reviewed, not guessed.
+5. **Required field missing:** `owner_name`, `account_number`, `balance`; more may be added after the whole dataset is checked.
+6. **Running-balance mismatch:** for consecutive transactions `balance[i] = balance[i-1] + credit[i] − debit[i]` (tolerance 0.01). The check runs in printed order and reversed order and uses the order with fewer mismatches, because statements may be newest-first. The last row's balance must also equal the statement `balance` when both exist.
+7. **Deposit-total mismatch:** `deposit_amount` must equal the sum of `credit` over the `transaction` rows (tolerance 0.01); a mismatch flags `deposit_amount`. A total above 0 with no extracted credit is also a mismatch, because the credits were probably missed. When `deposit_amount` is empty the rule is skipped, and the field is never filled with the computed sum. Rule 6 does not use `deposit_amount`, so it cannot catch a wrong total.
+8. **Row structure:** an `opening` or `closing` row without a balance; a `transaction` row without any amount (`debit`, `credit` and `balance` all empty), which is usually a page footer or notice read as a row; a `transaction` row below the `closing` row, or above it when the statement is newest-first. It counts as newest-first only if rule 6 picks the reversed order and more than half of the balances it checks add up that way; otherwise the rows are taken as oldest-first.
+
+A document passes the gate only if no field/cell needs review. Otherwise an `extraction` review task is created with the list of reasons: one code per rule (`GateFlag` in `domain/enums.py`), and each flagged value keeps its own codes in `extracted_fields`.
 
 **Initial thresholds** (config, to be tuned with evals): `τ_cls = 0.90`, `τ_ocr = 0.90`.
 
-**Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format checks, `reconcile_running_balance`), `pipeline/steps/gate.py`.
+**Interfaces.** `domain/confidence.py` (OCR↔field word matching, per-field decision), `domain/validators.py` (format and row checks, `reconcile_running_balance`, `check_deposit_total`), `pipeline/steps/gate.py`.
 
-**Acceptance criteria.** Each rule has a unit test; the gate returns reasons per field; reconciliation handles both orderings and missing balances.
+**Acceptance criteria.** Each rule has a unit test; the gate returns reasons per field; reconciliation handles both orderings and missing balances; conditional rules are tested both when they run and when they are skipped.
 
 **Depends on.** F3. **Used by.** F5, F9.
 
@@ -339,7 +353,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 **Goal.** Make cost and latency measurable per call, per stage, and per batch.
 
 - Every external call goes through a wrapper that writes one `api_calls` row per attempt (including failures and retries).
-- **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`.
+- **Retry policy:** exponential backoff on `429`/`5xx`/timeouts, max 3 attempts; no retry on other `4xx`. A `429` with `X-Upstage-RateLimit-Retry-After-*` waits until the time it gives (at most 60 s), and new calls to the same API wait too.
 - **Cost.** Upstage has no usage/billing query API (usage and invoices are console-only; checked in M0, [api-notes.md §4](api-notes.md#4-billing-and-usage)), so cost is a **proxy**: `pages_billed × per-page rate` for Document AI, and `tokens × per-token rate` for Solar.
   - Rates come from `config/pricing.yaml` with `version`, `source_url`, and an as-of date. Rates in the repo were copied from the public price page and must be re-verified before reporting.
   - `pages_billed` comes from the response if present (OCR `numBilledPages`), else from the input page count (Classify and IE report tokens only).
@@ -414,10 +428,11 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | `UPSTAGE_API_KEY`, `UPSTAGE_BASE_URL` | API access |
 | `UPSTAGE_TIMEOUT_SECONDS`, `UPSTAGE_MAX_ATTEMPTS`, `UPSTAGE_RETRY_BACKOFF_SECONDS` | per-request timeout and retry policy |
 | `SOLAR_MODEL` | model for the narrative (set per the current model lineup and `pricing.yaml`) |
+| `UPSTAGE_CLASSIFY_RPS`, `UPSTAGE_OCR_RPS`, `UPSTAGE_EXTRACT_RPS`, `UPSTAGE_EXTRACT_TIMEOUT_SECONDS` | API rate limits (0 turns one off) and the longer IE timeout |
 | `TAU_CLS`, `TAU_OCR` | thresholds (IE confidence is `high` / `low`, so there is no `TAU_IE`) |
 | `HMAC_SECRET`, `HMAC_KEY_VERSION` | account key |
 | `DATABASE_URL`, `BLOB_DIR`, `BLOB_TTL_HOURS` | storage |
-| `MAX_CONCURRENCY` | parallel documents |
+| `MAX_CONCURRENCY` | documents processed at once, per server process; run a single process, since each one has its own limits |
 | `PRICING_PATH` | rate card |
 
 ### 5.3 Error handling

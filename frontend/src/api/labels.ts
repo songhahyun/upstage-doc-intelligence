@@ -25,6 +25,16 @@ const REASON_TEXT: Record<string, string> = {
   unknown_label: "Unexpected label",
   missing_confidence: "No confidence returned",
   no_text: "No text detected",
+  // Extraction review: one code per gate rule (design.md F4)
+  ie_low_confidence: "Low extraction confidence",
+  ocr_low_confidence: "Low OCR confidence",
+  grounding_mismatch: "Differs from the OCR text",
+  not_grounded: "Not found in the OCR text",
+  invalid_format: "Invalid format",
+  required_missing: "Required field missing",
+  balance_mismatch: "Balance does not add up",
+  deposit_total_mismatch: "Total deposits differ from credits",
+  row_structure: "Incomplete or misplaced row",
 };
 
 export function reasonText(reason: string): string {

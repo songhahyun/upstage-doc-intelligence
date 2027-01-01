@@ -2,7 +2,13 @@ from datetime import date
 from decimal import Decimal as D
 
 from docflow.domain.bank_statement import Transaction
-from docflow.domain.validators import reconcile_running_balance
+from docflow.domain.validators import (
+    ReconcileResult,
+    check_formats,
+    check_required,
+    check_rows,
+    reconcile_running_balance,
+)
 
 
 def rows():
@@ -37,3 +43,150 @@ def test_corrupted_balance_is_flagged():
 
 def test_too_few_rows_are_unchecked():
     assert reconcile_running_balance(rows()[:1]).order == "unchecked"
+
+
+def test_deposit_total_matches_credit_sum():
+    from docflow.domain.validators import check_deposit_total
+
+    assert check_deposit_total(D(500), rows()).ok is True
+    res = check_deposit_total(D(90), rows())
+    assert res.ok is False and res.computed == D(500)
+    assert check_deposit_total(None, rows()).ok is None
+    no_credits = [r.model_copy(update={"credit": None}) for r in rows()]
+    # A total above 0 without any credit: the credits were missed (F4 rule 7).
+    assert check_deposit_total(D(1), no_credits).ok is False
+    assert check_deposit_total(D(0), no_credits).ok is True
+    assert check_deposit_total(None, no_credits).ok is None
+
+
+def test_closing_balance_uses_chronological_last_row():
+    from docflow.domain.validators import check_closing_balance
+
+    assert check_closing_balance(D(1200), rows()).ok is True
+    assert check_closing_balance(D(1000), rows()).ok is False
+    newest_first = list(reversed(rows()))
+    assert check_closing_balance(D(1200), newest_first, order="reversed").ok is True
+    assert check_closing_balance(None, rows()).ok is None
+
+
+def _statement(closing_balance=D(1200)):
+    return [
+        Transaction(description="Balance B/F", balance=D(1000), row_type="opening"),
+        Transaction(description="salary", credit=D(500), balance=D(1500)),
+        Transaction(description="rent", debit=D(300), balance=D(1200)),
+        Transaction(description="Closing Balance", balance=closing_balance, row_type="closing"),
+    ]
+
+
+def test_opening_row_seeds_and_closing_row_is_checked():
+    assert reconcile_running_balance(_statement()).mismatches == []
+    res = reconcile_running_balance(_statement(closing_balance=D(9999)))
+    assert res.mismatches == [3]  # the closing row disagrees with the last movement
+
+
+def test_newest_first_statement_with_summary_rows():
+    res = reconcile_running_balance(list(reversed(_statement())))
+    assert res.order == "reversed" and res.mismatches == []
+
+
+def test_totals_ignore_summary_rows():
+    from docflow.domain.validators import check_closing_balance, check_deposit_total
+
+    rows = _statement(closing_balance=D(9999))
+    assert check_deposit_total(D(500), rows).ok is True
+    # The statement balance is compared with the last movement, not the closing row.
+    assert check_closing_balance(D(1200), rows).ok is True
+
+
+def test_infer_row_type():
+    from docflow.domain.bank_statement import infer_row_type
+
+    assert infer_row_type("closing", "Service charge", True) == "transaction"  # money moved
+    assert infer_row_type("transaction", "Opening balance", False) == "opening"  # known label
+    assert infer_row_type("opening", "BRIGHT FORWARD", False) == "opening"  # the model knows
+    assert infer_row_type(" Closing ", "Balance Received Forward", False) == "closing"
+    assert infer_row_type("", "Balance B/F", False) == "opening"
+    assert infer_row_type(None, "Start balance", False) == "opening"
+    assert infer_row_type("summary", "End balance", False) == "closing"
+    assert infer_row_type("", "Closing Balance", True) == "transaction"  # money moved
+    assert infer_row_type("", "Payment to NatWest", False) == "transaction"
+
+
+# --- rules 4 and 5 (eval run `second`) ---
+
+def test_required_fields_missing():
+    fields = {"owner_name": "A Person", "account_number": "12345678", "balance": " "}
+    assert check_required(fields) == {"balance": "required field missing"}
+
+
+def test_formats_catch_text_and_joined_amounts():
+    fields = {"deposit_amount": "€90,000,000, €510,201,000, €8,000,000", "balance": "-12.00"}
+    rows = [
+        {"row_type": "transaction", "date": "] 19 Sept", "credit": "Banking"},
+        {"row_type": "transaction", "date": "20 Sept", "debit": "-5.00", "credit": ""},
+    ]
+    assert check_formats(fields, rows) == {
+        "deposit_amount": "not one readable amount",
+        "transactions[0].credit": "not one readable amount",
+        "transactions[0].date": "date not readable",
+        "transactions[1].debit": "negative amount",
+    }
+
+
+def test_formats_skip_balance_row_labels_and_carried_dates():
+    rows = [
+        {"row_type": "opening", "date": "Balance B/F", "balance": "1,000.00"},
+        {"row_type": "transaction", "date": "--09-21", "date_carried": True, "credit": "5"},
+        {"row_type": "closing", "date": "End", "balance": "1,005.00"},
+    ]
+    assert check_formats({}, rows) == {}
+
+
+def test_account_number_format():
+    assert check_formats({"account_number": "12-34-56 00001234"}, []) == {}
+    assert check_formats({"account_number": "see overleaf"}, []) == {
+        "account_number": "account number format"
+    }
+
+
+def test_rows_missing_what_their_type_needs():
+    rows = [  # eval run third, the bottom of the HSBC statement
+        {"row_type": "opening", "description": "Start balance", "balance": "600,201,000"},
+        {"row_type": "transaction", "date": "19 Nov.", "debit": "8,000,000",
+         "balance": "560,446,579 502,941,139"},
+        {"row_type": "closing", "description": "End balance", "balance": ""},
+        {"row_type": "transaction", "description": "Correspondence Hsbc bank plc"},
+        {"row_type": "transaction", "date": "20 Nov.", "debit": "1.00", "balance": "2.00"},
+    ]
+    assert check_rows(rows) == {
+        "transactions[2].balance": "closing row without a balance",
+        "transactions[3].description": "row without any amount",
+        "transactions[4].description": "row after the closing row",
+    }
+    assert check_formats({}, rows[1:2]) == {"transactions[0].balance": "not one readable amount"}
+
+
+def test_rows_of_a_complete_table_pass():
+    rows = [
+        {"row_type": "opening", "balance": "1,000.00"},
+        {"row_type": "transaction", "date": "2 Jan", "credit": "5", "balance": "1,005.00"},
+        {"row_type": "closing", "balance": "1,005.00"},
+    ]
+    assert check_rows(rows) == {}
+
+
+def test_row_on_the_wrong_side_of_the_closing_row():
+    tx = {"row_type": "transaction", "debit": "1"}
+    closing = {"row_type": "closing", "balance": "5"}
+    rows = [tx, closing, tx]
+    assert check_rows(rows) == {"transactions[2].description": "row after the closing row"}
+    assert check_rows(rows, newest_first=True) == {
+        "transactions[0].description": "row above the closing row"
+    }
+
+
+def test_newest_first_needs_most_balances_to_add_up():
+    assert ReconcileResult("reversed", 10, [3]).newest_first
+    assert not ReconcileResult("reversed", 18, list(range(17))).newest_first  # a guess
+    assert not ReconcileResult("as_printed", 10, []).newest_first
+    assert not ReconcileResult("unchecked", 0, []).newest_first

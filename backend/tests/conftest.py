@@ -16,6 +16,8 @@ from docflow.main import create_app
 FIXTURES = Path(__file__).parent / "fixtures"
 UPSTAGE = "https://api.upstage.ai"
 CLASSIFY_URL = f"{UPSTAGE}/v1/document-classification/chat/completions"
+OCR_URL = f"{UPSTAGE}/v1/document-digitization"
+EXTRACT_URL = f"{UPSTAGE}/v1/information-extraction/chat/completions"
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8\xff\xe0"
@@ -39,6 +41,9 @@ def settings(tmp_path) -> Settings:
         upstage_api_key="test-key-never-used",
         upstage_base_url=UPSTAGE,
         upstage_retry_backoff_seconds=0.0,
+        upstage_classify_rps=0,  # no rate limits, so tests do not sleep
+        upstage_ocr_rps=0,
+        upstage_extract_rps=0,
         max_upload_bytes=1024,
         max_files_per_batch=5,
     )
@@ -57,7 +62,8 @@ def client(app) -> Iterator[TestClient]:
 
 # --- Upstage mocks -------------------------------------------------------------
 # Tests never call a real API: every outgoing HTTP request must match a mocked route,
-# otherwise respx raises. Classify answers `receipt` (0.99) unless a test overrides it.
+# otherwise respx raises. Classify answers `receipt` (0.99) unless a test overrides it;
+# OCR and Information Extract answer with the recorded, anonymized consistent statement.
 
 
 def recorded(name: str) -> httpx.Response:
@@ -104,4 +110,6 @@ def upstage() -> Iterator[respx.MockRouter]:
     """Blocks real HTTP. Override Classify with `upstage.routes["classify"].mock(...)`."""
     with respx.mock(assert_all_mocked=True, assert_all_called=False) as router:
         router.post(CLASSIFY_URL, name="classify").mock(return_value=classify_says("receipt"))
+        router.post(OCR_URL, name="ocr").mock(return_value=recorded("ocr_consistent"))
+        router.post(EXTRACT_URL, name="extract").mock(return_value=recorded("extract_consistent"))
         yield router

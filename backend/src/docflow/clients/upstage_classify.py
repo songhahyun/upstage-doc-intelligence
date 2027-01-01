@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from docflow.clients.base import OnAttempt, UpstageCallError, UpstageHttp
+from docflow.clients.base import OnAttempt, RateLimiter, UpstageCallError, UpstageHttp
 from docflow.domain.enums import OTHERS_LABEL, DocumentLabel
 
 PATH = "/v1/document-classification/chat/completions"
@@ -123,8 +123,9 @@ def _parse_confidence(message: dict[str, Any]) -> float | None:
 
 
 class UpstageClassifyClient:
-    def __init__(self, http: UpstageHttp) -> None:
+    def __init__(self, http: UpstageHttp, *, limiter: RateLimiter | None = None) -> None:
         self.http = http
+        self.limiter = limiter
 
     def classify(self, image: bytes, *, on_attempt: OnAttempt) -> ClassificationResult:
         try:
@@ -135,6 +136,7 @@ class UpstageClassifyClient:
                 on_attempt=on_attempt,
                 is_ok=lambda r: r.is_success or is_no_text(r),
                 pages_billed=1,  # single-page images only (design §7)
+                limiter=self.limiter,
             )
         except UpstageCallError as exc:
             code = exc.code if exc.code == "missing_api_key" else f"classify_{exc.code}"

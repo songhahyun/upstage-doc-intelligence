@@ -1,6 +1,8 @@
 """Display masking for PII (docs/design.md, F6)."""
 from __future__ import annotations
 
+from docflow.domain.bank_statement import PII_FIELDS
+
 
 def _is_hangul(token: str) -> bool:
     return all("\uac00" <= ch <= "\ud7a3" for ch in token)
@@ -34,3 +36,14 @@ def mask_account_number(number: str, visible: int = 4) -> str:
         else:
             out.append(ch)
     return "".join(out)
+
+
+def is_pii(field_name: str) -> bool:
+    return field_name in PII_FIELDS
+
+
+def display_value(field_name: str, value: str) -> str:
+    """The value as it may be stored: PII fields masked, others as printed."""
+    if field_name == "account_number":
+        return mask_account_number(value)
+    return mask_name(value) if is_pii(field_name) else value

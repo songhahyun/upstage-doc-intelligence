@@ -7,8 +7,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from docflow.api.routes import batches, documents, health, reports, review
-from docflow.clients.base import UpstageHttp
+from docflow.clients.base import RateLimiter, UpstageHttp
 from docflow.clients.upstage_classify import UpstageClassifyClient
+from docflow.clients.upstage_extract import UpstageExtractClient
+from docflow.clients.upstage_ocr import UpstageOcrClient
 from docflow.config import Settings, get_settings
 from docflow.pipeline.orchestrator import Pipeline
 from docflow.storage.blob_store import BlobStore
@@ -43,8 +45,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.pipeline = Pipeline(
         app.state.session_factory,
         app.state.blobs,
-        UpstageClassifyClient(upstage),
+        UpstageClassifyClient(upstage, limiter=RateLimiter(settings.upstage_classify_rps)),
+        UpstageOcrClient(upstage, limiter=RateLimiter(settings.upstage_ocr_rps)),
+        UpstageExtractClient(
+            upstage,
+            limiter=RateLimiter(settings.upstage_extract_rps),
+            timeout_seconds=settings.upstage_extract_timeout_seconds,
+        ),
         tau_cls=settings.tau_cls,
+        tau_ocr=settings.tau_ocr,
         max_concurrency=settings.max_concurrency,
     )
 

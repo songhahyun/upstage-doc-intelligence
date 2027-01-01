@@ -40,7 +40,7 @@ erDiagram
 | `transactions.account_id` | `accounts.id` | many → one | |
 | `transactions.document_id` | `documents.id` | many → one | the statement the row was first stored from |
 
-## Implemented tables (M1, M2)
+## Implemented tables (M1–M3)
 
 ### `batches`
 
@@ -105,7 +105,7 @@ One row per external call attempt, including retries and failures (F8). M1 only 
 
 ### `review_tasks`
 
-Work a person must do on a document (F5). M2 creates `classification` tasks; `extraction` tasks arrive in M4.
+Work a person must do on a document (F5). M2 creates `classification` tasks; M3 creates `extraction` tasks (resolved from M4).
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|
@@ -113,11 +113,33 @@ Work a person must do on a document (F5). M2 creates `classification` tasks; `ex
 | `document_id` | string(40) | no | FK → `documents.id`, indexed | |
 | `type` | string(16) | no | | `classification` or `extraction` |
 | `status` | string(16) | no | indexed | `pending`, `resolved` or `discarded` |
-| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text` |
+| `reasons_json` | JSON | no | | why the task exists, e.g. `["low_confidence"]`; values: `low_confidence`, `others`, `unknown_label`, `missing_confidence`, `no_text`; for extraction, one code per F4 rule: `ie_low_confidence`, `ocr_low_confidence`, `grounding_mismatch`, `not_grounded`, `invalid_format`, `required_missing`, `balance_mismatch`, `deposit_total_mismatch`, `row_structure` |
 | `created_at` | datetime (UTC) | no | | |
 | `resolved_at` | datetime (UTC) | yes | | set when the task is closed |
 
 Constraint: unique partial index `uq_review_tasks_pending` on (`document_id`, `type`) where `status = 'pending'`, so a document has at most one open task of each type. A task is closed with a conditional update (`… WHERE status = 'pending'`), so two concurrent decisions cannot both succeed.
+
+### `extracted_fields`
+
+One extracted statement field or transaction cell with its evidence (F3, F4). Empty values are stored too, and a re-run replaces the document's rows. Raw values stay in the temporary blob store (`extractions/<document_id>.json`).
+
+| Column | Type | Null | Key | Description |
+|---|---|---|---|---|
+| `id` | integer | no | PK, auto-increment | |
+| `document_id` | string(40) | no | FK → `documents.id`, indexed | |
+| `scope` | string(16) | no | | `document` or `transaction_cell` |
+| `field_name` | string(32) | no | | e.g. `balance`; for cells also `row_type`, `date`, `description`, `debit`, `credit` |
+| `row_index` | integer | yes | | 0-based printed row; null for `document` scope |
+| `value_display` | text | no | | value as printed, `""` when not printed; **masked** when `is_pii` |
+| `is_pii` | boolean | no | | `owner_name` and `account_number` |
+| `ie_confidence` | string(8) | yes | | `high` or `low` |
+| `ocr_confidence` | float | yes | | lowest confidence of the OCR words at the value's location |
+| `bbox_json` | JSON | yes | | `{"page": 1, "boxes": [[x0, y0, x1, y1], …]}`, 0–1 relative to the page |
+| `grounded` | boolean | yes | | value matches the OCR text; null when not checked (empty, carried-down date, `row_type`) |
+| `validation_flags_json` | JSON | no | | why it needs review: `[{"code", "detail"}]`; codes as in `review_tasks.reasons_json` |
+| `needs_review` | boolean | no | | true when any flag is set |
+| `human_edited` | boolean | no | | set by extraction review (M4) |
+| `reviewed_at` | datetime (UTC) | yes | | set by extraction review (M4) |
 
 ## Planned tables
 
@@ -125,7 +147,6 @@ Columns are from [design.md §3](design.md#3-data-model); types and keys are set
 
 | Table | Milestone | Columns | Keys and constraints |
 |---|---|---|---|
-| `extracted_fields` | M3 | `id`, `document_id`, `scope` (`document`/`transaction_cell`), `field_name`, `row_index`, `value_display`, `is_pii`, `ie_confidence`, `ocr_confidence`, `bbox_json`, `grounded`, `validation_flags_json`, `needs_review`, `human_edited`, `reviewed_at` | FK `document_id`; PII fields hold masked values only |
 | `accounts` | M5 | `id`, `account_key`, `hmac_key_version`, `account_number_masked`, `owner_name_masked`, `bank_name`, `created_at` | UNIQUE `account_key` (HMAC of the normalized account number) |
 | `transactions` | M5 | `id`, `account_id`, `document_id`, `txn_date`, `description`, `debit`, `credit`, `balance`, `row_index`, `txn_fingerprint` | FKs `account_id`, `document_id`; UNIQUE (`account_id`, `txn_fingerprint`); `debit`/`credit` NOT NULL default 0 |
 | `processing_events` | M6 | `id`, `document_id`, `stage`, `status`, `started_at`, `finished_at`, `duration_ms`, `detail_json` | FK `document_id` |

@@ -1,12 +1,17 @@
-"""Temporary storage for images (and later raw extraction JSON).
+"""Temporary storage for images and raw extraction JSON.
 
-Feature: F1 stores images; TTL cleanup and delete-on-terminal arrive with F7.
+Feature: F1 stores images, F3 raw OCR and IE responses; TTL cleanup and delete-on-terminal arrive with F7.
 Blobs are addressed by a relative key so the database never holds absolute paths.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from pathlib import Path
+
+
+def extraction_key(document_id: str) -> str:
+    """Where a document's raw OCR and IE responses are kept, with the image's lifetime."""
+    return f"extractions/{document_id}.json"
 
 
 class BlobStore:
