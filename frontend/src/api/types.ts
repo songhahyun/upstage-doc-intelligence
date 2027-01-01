@@ -90,7 +90,7 @@ export interface ReviewTask {
   document: DocumentDetail;
 }
 
-export type StatementField = "owner_name" | "account_number" | "balance" | "deposit_amount" | "bank_name";
+export type StatementField = "owner_name" | "account_number" | "opening_balance" | "balance" | "deposit_amount" | "bank_name";
 export type RowField = "row_type" | "date" | "description" | "debit" | "credit" | "balance";
 
 export interface ValueFlag {

@@ -116,10 +116,13 @@ export function carriedDate(rows: DraftRow[], index: number): string {
 // only (sessionStorage) and removed when the task is decided.
 const storageKey = (taskId: string) => `docflow.review.${taskId}`;
 
-export function loadDraft(taskId: string): Draft | null {
+/** `original` fills in fields that did not exist yet when the draft was saved. */
+export function loadDraft(taskId: string, original: Draft): Draft | null {
   try {
     const saved = sessionStorage.getItem(storageKey(taskId));
-    return saved ? (JSON.parse(saved) as Draft) : null;
+    if (!saved) return null;
+    const draft = JSON.parse(saved) as Draft;
+    return { ...draft, fields: { ...original.fields, ...draft.fields } };
   } catch {
     return null;
   }

@@ -192,8 +192,26 @@ Legend: ✅ confirmed in the official docs · 🔬 docs are silent or ambiguous,
 | Solar model (new) | `solar-mini-4-5` / `solar-pro-4` | **`solar-mini-4-5`** (2026-12-17) | cheapest current model; enough for a narrative; `solar-mini-4` ends 2026-12-30 |
 | IE mode (new) | `standard` fixed / `enhanced` / auto | **`standard` fixed**, sent explicitly as `mode: "standard"` (2026-12-21; confirmed 2027-01-02, see the `enhanced` probe in §2) | fixed `standard` makes cost exact; IE does not report the applied tier in auto mode, so no cost range is needed; `enhanced` is Beta and costs 1.5× |
 | Balance rows in `transactions[]` (new) | exclude them / keep them with a row type | **keep, with `row_type` `opening` / `transaction` / `closing`** (2026-12-19) | the model returns them anyway; the opening row lets the running-balance check cover the first movement; only `transaction` rows are persisted |
+| Balance rows built from a summary (new) | keep / schema wording / wording and a position check | **wording and a position check, plus the optional field `opening_balance`** (2027-01-02) | in 2 of 6 stored statements IE had made 3 rows from a summary box; see the comparison below |
 | IE amount type (new) | `number` / `["number","null"]` / `string` | **`string`, as printed** (2026-12-19) | `number` turns blank cells into `0`; the printed text is what grounding compares with OCR; parsing is ours (`normalize_amount`) |
 | IE `low` on an empty optional field (new) | review / no review | **no review**; required fields are reviewed when empty anyway (2026-12-19) | eval run `second`: a correctly empty `bank_name` came back `low` and sent a consistent statement to review |
+
+### Schema change: `opening_balance` and balance rows
+
+The six uploaded statements were extracted again with the new schema, once each, in `standard` mode (2027-01-02 01:32:01 – 01:32:30, UTC+09:00, about $0.24). Raw responses: `data/eval_runs/opening-balance/raw/` (not in git).
+
+| Statement | Rows before → after | `opening_balance` | Other differences |
+|---|---|---|---|
+| `d1243862` | 28 → 26: Opening and Closing Balance, both from the summary, are gone | `723,519.00` | same 7 transaction balances flagged; the gap of +14,253.94 is now on `balance` |
+| `178d2c77` | 24 → 23: End balance from the summary is gone | `£603.84` | the gap of +484.07 is now on `balance`; the shifted rows are the same |
+| `e48345c0` | 10 → 10 | `$35.00` (also an opening row in the table) | none |
+| `eb2c4fab` | 19 → 19 | `£1803.90` (also an opening row in the table) | none |
+| `f0bf7427` | 11 → 11 | empty | 5 descriptions read differently (hard to read photo); `low` values 10 → 20 |
+| `d8fd426d` | 7 → 7 | empty | `balance` `1707 30` → empty; `low` values 2 → 13. Needs review either way |
+
+- The wording alone removed all three rows, so the position check had nothing to drop. On the **old** responses it picks exactly these three rows and keeps the balance rows inside the tables.
+- No transaction was added or lost, and no amount, date or transaction balance changed.
+- One run each: the differences in `f0bf7427` and `d8fd426d` may come from the new wording or from normal variation between runs.
 
 ## Fallbacks if something is not available
 

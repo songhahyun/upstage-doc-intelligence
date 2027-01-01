@@ -4,20 +4,20 @@ Covers the extraction part of F5 ([design.md](design.md#f5--human-in-the-loop-re
 
 ```bash
 cd backend
-pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_upload_dedupe.py
+pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_upload_dedupe.py tests/test_balance_rows.py
 ```
 
 ## Latest run
 
 | | |
 |---|---|
-| Automated tests run at | 2027-01-02 01:10:26 – 01:11:19 (UTC+09:00) |
-| Browser checks run at | 2027-01-02 01:23:28 – 01:25:21 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, `4607313` plus wheel zoom and dragging in the image viewer (frontend only) |
-| Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
-| Browser checks (section 4) | **Pass 25 / 25 (100.0%) · Fail 0 / 25 (0.0%)** |
-| Manual checks (section 5) | **Not run: 0 of 3** |
-| All backend tests | 377 of 377 passed; `ruff check`, frontend type check and build pass |
+| Automated tests run at | 2027-01-02 01:36:05 – 01:37:04 (UTC+09:00) |
+| Browser checks run at | 2027-01-02 01:34:24 – 01:35:48 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, `5b7b051` plus `opening_balance` and the check on balance rows outside the table |
+| Cases (sections 1–3) | **Pass 27 / 27 (100.0%) · Fail 0 / 27 (0.0%)** |
+| Browser checks (section 4) | **Pass 26 / 26 (100.0%) · Fail 0 / 26 (0.0%)** |
+| Manual checks (section 5) | **H1 Pass · H2 In progress** (H3 moved to M5) |
+| All backend tests | 384 of 384 passed; `ruff check`, frontend type check and build pass |
 
 A case passes only if every automated test behind it passes.
 
@@ -58,9 +58,9 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 | F8 | Four confirmations at once | one saved, three get 409; no mix of values. Confirming one document leaves the others | Pass |
 | F9 | Personal data and cost | corrected name and account number absent from the database and logs; no Upstage call | Pass |
 
-## 3. Discard, blob store and failed documents (`test_extraction_review.py`, `test_blob_store.py`, `test_upload_dedupe.py`)
+## 3. Discard, blob store, failed documents and balance rows (`test_extraction_review.py`, `test_blob_store.py`, `test_upload_dedupe.py`, `test_balance_rows.py`)
 
-**Pass 5 / 5 (100.0%)**
+**Pass 8 / 8 (100.0%)**
 
 | ID | Case | Expected | Result |
 |---|---|---|---|
@@ -69,10 +69,13 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 | X3 | Blob key outside the store | refused | Pass |
 | X4 | First files written at the same moment | all stored ([B1](#b1-first-uploads-could-fail-on-windows)) | Pass |
 | X5 | Upload the file of a `FAILED` document again, at once and two days later | not a duplicate; Classify is called again | Pass |
+| X6 | Opening or closing row that IE built from a summary | dropped together with its boxes and confidences; balance rows printed in the table stay; responses recorded before `opening_balance` keep all rows | Pass |
+| X7 | `opening_balance` in the running-balance check | the first transaction is checked, oldest or newest first; an opening row in the table takes priority; the statement balance is checked even if no row has a balance | Pass |
+| X8 | `opening_balance` empty or unreadable | empty is fine; unreadable is `invalid_format` | Pass |
 
 ## 4. Browser checks on real samples
 
-**Pass 25 / 25 (100.0%)**
+**Pass 26 / 26 (100.0%)**
 
 Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
@@ -81,7 +84,7 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U1 | Open all five statements | image shown; every value flagged as read uncertainly has its box. Values marked: `d8fd426d` 6, `e48345c0` 2, `eb2c4fab` 18, `f0bf7427` 22, `d1243862` 9 | Pass |
 | U2 | Select row 26 of 28 | image zooms to 164% and scrolls to the word; the cell stays selected | Pass |
 | U3 | Click a box in the image | its input gets the focus, even if the filter was hiding it | Pass |
-| U4 | Filter "Needs review" | `d8fd426d`: 2 of 5 fields, 2 of 7 rows | Pass |
+| U4 | Filter "Needs review" | `d8fd426d`: 2 of 6 fields, 2 of 7 rows | Pass |
 | U5 | Type an invalid amount | Approve is disabled, `Ctrl+Enter` does nothing; Restore brings the model value back | Pass |
 | U6 | Refresh with unsaved edits | edits kept; "Undo all changes" removes them | Pass |
 | U7 | Remove, restore, insert a row | row count and running balance follow | Pass |
@@ -103,20 +106,31 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U23 | Colors in `178d2c77` | violet only on the closing balance; rows 16, 18, 19 and 22 teal (“Row may be misread”); text contrast at least 4.5 in both themes | Pass |
 | U24 | Edited values, and rule 9 (`178d2c77` gated again in the copy) | edited cells and fields are gray with “Edited · Restore”; a value that is still wrong keeps its color; Restore brings back value, color and confidences. Rule 9 marks rows 4, 17, 19 and 23 | Pass |
 | U25 | Mouse in the image | the wheel zooms at the pointer (50–600%), also with a value selected; dragging moves the page and does not select a box; a click still does | Pass |
+| U26 | Opening balance, typed into `f0bf7427`, which prints none | 2,317.59 (correct): no mark; 2,300.00: the oldest row is marked; text that is not an amount blocks approval. Edits saved before the field existed still load | Pass |
 
 The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 
 ## 5. Manual checks
 
-**Not run.** These need a person's judgment or spend API credit.
+**Pass 1 / 2 · In progress 1 / 2** (H3 moved to M5). These need a person's judgment or spend API credit.
 
 | ID | Steps | Expected | Result |
 |---|---|---|---|
-| H1 | Review the five statements in the queue against their images | the boxes, colors and reasons lead you to the real errors; nothing needed is missing | Not run |
-| H2 | Upload a new statement with the real API (about $0.05), then review it | it reaches the queue and can be approved | Not run |
+| H1 | Review the five statements in the queue against their images | the boxes, colors and reasons lead you to the real errors; nothing needed is missing | **Pass**: all five approved, 2027-01-01 15:53 – 23:36 (UTC+09:00) |
+| H2 | Upload a new statement with the real API (about $0.05), then review it | it reaches the queue and can be approved | **In progress**: `178d2c77` was extracted with the real API and is in the queue (2027-01-01 23:48, UTC+09:00); approval is pending |
 | H3 | Discard a real content duplicate | moved to **M5**: content duplicates are not detected before that | Moved to M5 |
 
-To run H1: start the backend and the frontend, open `http://localhost:5173/review?type=extraction`, and choose Review. There is no time limit.
+The manual review led to these changes:
+
+- Mismatch reasons show the computed value and the difference (D10, U20).
+- The violet highlight is brighter in the dark theme, and rows that may be misread have their own color (U23).
+- Reasons open next to the cell instead of above the table (U22).
+- Edited values are gray, with “Edited · Restore” (U24).
+- The statement balance is compared with the right row ([B2](#b2-statement-balance-compared-with-the-wrong-row)).
+- The wheel zooms the image, and dragging moves it (U25).
+- Balance rows are no longer built from a summary (X6, X7, U26).
+
+To repeat H1: start the backend and the frontend, open `http://localhost:5173/review?type=extraction`, and choose Review. There is no time limit.
 
 ## B1: first uploads could fail on Windows
 

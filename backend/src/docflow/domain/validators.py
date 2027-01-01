@@ -30,15 +30,18 @@ class ReconcileResult:
         return self.order == "reversed" and 2 * len(self.mismatches) < self.checked
 
 
-def _computed_balances(rows: list[Transaction]) -> list[Decimal | None]:
+def _computed_balances(
+    rows: list[Transaction], opening: Decimal | None = None
+) -> list[Decimal | None]:
     """The balance after each row, from the last balance printed above it and the amounts since.
 
     Rows must be in chronological order. Many statements print the balance only once a day,
-    so the amounts of rows without one are carried on to the next printed balance. None: there
-    is no balance to start from.
+    so the amounts of rows without one are carried on to the next printed balance. `opening` is
+    the balance before the first row, if it is known from elsewhere. None: there is no balance
+    to start from.
     """
     out: list[Decimal | None] = []
-    balance: Decimal | None = None
+    balance = opening
     for row in rows:
         if row.row_type == "opening":
             computed = None  # starts a new count
@@ -51,7 +54,9 @@ def _computed_balances(rows: list[Transaction]) -> list[Decimal | None]:
     return out
 
 
-def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, dict[int, Decimal]]:
+def _mismatches(
+    rows: list[Transaction], tol: Decimal, opening: Decimal | None
+) -> tuple[int, dict[int, Decimal]]:
     """Check rows assuming they are in chronological order.
 
     A closing row must repeat the balance after the last movement; an opening row only seeds
@@ -59,7 +64,7 @@ def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, dict[int, D
     """
     checked = 0
     bad: dict[int, Decimal] = {}
-    for i, (row, expected) in enumerate(zip(rows, _computed_balances(rows), strict=True)):
+    for i, (row, expected) in enumerate(zip(rows, _computed_balances(rows, opening), strict=True)):
         if expected is None or row.balance is None:
             continue
         if row.is_movement and row.debit is None and row.credit is None:
@@ -70,19 +75,26 @@ def _mismatches(rows: list[Transaction], tol: Decimal) -> tuple[int, dict[int, D
     return checked, bad
 
 
+def _summary_opening(rows: list[Transaction], opening: Decimal | None) -> Decimal | None:
+    has_row = any(r.row_type == "opening" and r.balance is not None for r in rows)
+    return None if has_row else opening
+
+
 def reconcile_running_balance(
-    rows: list[Transaction], tol: Decimal = Decimal("0.01")
+    rows: list[Transaction], tol: Decimal = Decimal("0.01"), *, opening: Decimal | None = None
 ) -> ReconcileResult:
     """Every printed balance equals the one before it plus credits minus debits since then.
 
     Statements may list the newest row first, so both orders are tried and the one
-    with fewer mismatches wins.
+    with fewer mismatches wins. `opening` is the opening balance from a printed summary; an
+    opening row in the table comes first.
     """
     n = len(rows)
-    if n < 2:
+    opening = _summary_opening(rows, opening)
+    if n < 2 and opening is None:
         return ReconcileResult("unchecked", 0, [])
-    checked_fwd, bad_fwd = _mismatches(rows, tol)
-    checked_rev, bad_rev = _mismatches(list(reversed(rows)), tol)
+    checked_fwd, bad_fwd = _mismatches(rows, tol, opening)
+    checked_rev, bad_rev = _mismatches(list(reversed(rows)), tol, opening)
     if checked_fwd == 0 and checked_rev == 0:
         return ReconcileResult("unchecked", 0, [])
     if len(bad_fwd) <= len(bad_rev):
@@ -124,6 +136,8 @@ def check_closing_balance(
     rows: list[Transaction],
     order: str = "as_printed",
     tol: Decimal = Decimal("0.01"),
+    *,
+    opening: Decimal | None = None,
 ) -> TotalCheck:
     """The statement balance must equal the closing row or the balance after the last movement.
 
@@ -134,7 +148,8 @@ def check_closing_balance(
     """
     chronological = list(reversed(rows)) if order == "reversed" else rows
     last: Decimal | None = None
-    for row, computed in zip(chronological, _computed_balances(chronological), strict=True):
+    computed_balances = _computed_balances(chronological, _summary_opening(rows, opening))
+    for row, computed in zip(chronological, computed_balances, strict=True):
         if row.is_movement:
             last = computed if row.balance is None else row.balance
     closing = closing_row_balance(rows)
@@ -146,7 +161,7 @@ def check_closing_balance(
 
 # --- Rules 4, 5 and 8 on the printed values (paths: "balance", "transactions[3].credit") ---
 
-_AMOUNT_FIELDS = ("balance", "deposit_amount")
+_AMOUNT_FIELDS = ("opening_balance", "balance", "deposit_amount")
 _ROW_AMOUNTS = ("debit", "credit", "balance")
 _NON_NEGATIVE = {"deposit_amount", "debit", "credit"}  # a balance can be overdrawn
 

@@ -80,7 +80,7 @@ function Review({ task, extraction }: { task: ReviewTaskDetail; extraction: Extr
 
   const original = useMemo(() => initialDraft(extraction), [extraction]);
   const evidence = useMemo(() => indexEvidence(extraction), [extraction]);
-  const [draft, setDraft] = useState<Draft>(() => loadDraft(task.id) ?? original);
+  const [draft, setDraft] = useState<Draft>(() => loadDraft(task.id, original) ?? original);
   const [selected, setSelected] = useState<ValueId | null>(null);
   const [onlyFlagged, setOnlyFlagged] = useState(false);
 

@@ -64,6 +64,7 @@ class BankStatementFields(BaseModel):
     owner_name: str | None = None
     account_number: str | None = None  # the statement owner's own account
     balance: Decimal | None = None
+    opening_balance: Decimal | None = None
     deposit_amount: Decimal | None = None  # semantics fixed in milestone M0
     bank_name: str | None = None
     transactions: list[Transaction] = Field(default_factory=list)

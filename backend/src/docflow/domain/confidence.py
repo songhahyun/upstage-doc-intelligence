@@ -30,6 +30,7 @@ from docflow.domain.validators import (
 )
 
 _KINDS = {
+    "opening_balance": "amount",
     "balance": "amount",
     "deposit_amount": "amount",
     "debit": "amount",
@@ -144,7 +145,8 @@ def check_values(
             flags[path].append(Flag(code, detail))
 
     transactions = to_transactions(rows, dayfirst=dayfirst)
-    recon = reconcile_running_balance(transactions)
+    opening = parse_amount(fields.get("opening_balance"))
+    recon = reconcile_running_balance(transactions, opening=opening)
     add_all(GateFlag.INVALID_FORMAT, check_formats(fields, rows, dayfirst=dayfirst))
     add_all(GateFlag.REQUIRED_MISSING, check_required(fields))
     add_all(GateFlag.BALANCE_MISMATCH, _balance_problems(fields, transactions, recon))
@@ -160,7 +162,12 @@ def _balance_problems(
         cell_path(i, "balance"): _difference("expected", recon.expected[i], rows[i].balance)
         for i in recon.mismatches
     }
-    closing = check_closing_balance(parse_amount(fields.get("balance")), rows, recon.order)
+    closing = check_closing_balance(
+        parse_amount(fields.get("balance")),
+        rows,
+        recon.order,
+        opening=parse_amount(fields.get("opening_balance")),
+    )
     if closing.ok is False:
         has_row = closing_row_balance(rows) is not None
         label = "closing row has" if has_row else "transactions end at"

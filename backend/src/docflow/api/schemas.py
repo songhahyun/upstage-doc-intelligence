@@ -148,6 +148,7 @@ class StatementFieldsIn(BaseModel):
     owner_name: CellText
     account_number: CellText
     balance: CellText
+    opening_balance: CellText = ""
     deposit_amount: CellText
     bank_name: CellText
 

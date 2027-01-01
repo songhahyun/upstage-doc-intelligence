@@ -66,7 +66,7 @@ def test_consistent_statement_is_auto_approved(client, app):
     ]
 
     rows = stored_fields(app, doc["id"])
-    assert len(rows) == 5 + 15 * 6
+    assert len(rows) == 6 + 15 * 6
     assert not any(r.needs_review or r.human_edited for r in rows)
     balance = next(r for r in rows if r.scope == "document" and r.field_name == "balance")
     assert (balance.value_display, balance.ie_confidence, balance.grounded) == (
@@ -156,7 +156,7 @@ def test_failed_extraction_can_be_retried(client, app, upstage):
     detail = client.get(f"/api/documents/{doc['id']}").json()
     assert (detail["status"], detail["failed_stage"]) == (S.AUTO_APPROVED, None)
     assert upstage.routes["classify"].call_count == 1  # resumes at the failed stage
-    assert len(stored_fields(app, doc["id"])) == 95
+    assert len(stored_fields(app, doc["id"])) == 96
 
 
 def test_gate_crash_fails_the_document_and_keeps_the_paid_calls(client, app, monkeypatch, caplog):

@@ -46,7 +46,8 @@ def test_extract_request(upstage):
     assert (body["location"], body["location_granularity"], body["confidence"]) == (True, "word", True)
     schema = body["response_format"]["json_schema"]["schema"]["properties"]
     assert set(schema) == {
-        "owner_name", "account_number", "bank_name", "balance", "deposit_amount", "transactions",
+        "owner_name", "account_number", "bank_name", "balance", "opening_balance", "deposit_amount",
+        "transactions",
     }
     assert set(schema["transactions"]["items"]["properties"]) == {
         "row_type", "date", "description", "debit", "credit", "balance",

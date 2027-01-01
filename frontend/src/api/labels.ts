@@ -74,6 +74,7 @@ export const FIELD_NAMES: Record<StatementField, string> = {
   owner_name: "Account holder",
   account_number: "Account number",
   balance: "Balance",
+  opening_balance: "Opening balance",
   deposit_amount: "Total deposits",
   bank_name: "Bank name",
 };
