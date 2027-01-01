@@ -12,10 +12,10 @@ pytest tests/test_extraction_review.py tests/test_blob_store.py tests/test_uploa
 | | |
 |---|---|
 | Automated tests run at | 2027-01-02 00:28:27 – 00:29:10 (UTC+09:00) |
-| Browser checks run at | 2027-01-02 00:33:21 – 00:34:46 (UTC+09:00) |
-| Code | branch `feat/m4-extraction-review`, uncommitted changes on top of `b132c26` |
+| Browser checks run at | 2027-01-02 00:43:09 – 00:44:45 (UTC+09:00) |
+| Code | branch `feat/m4-extraction-review`, `4be1cc9` plus the highlight color for misread rows (frontend only) |
 | Cases (sections 1–3) | **Pass 24 / 24 (100.0%) · Fail 0 / 24 (0.0%)** |
-| Browser checks (section 4) | **Pass 22 / 22 (100.0%) · Fail 0 / 22 (0.0%)** |
+| Browser checks (section 4) | **Pass 23 / 23 (100.0%) · Fail 0 / 23 (0.0%)** |
 | Manual checks (section 5) | **Not run: 0 of 3** |
 | All backend tests | 371 of 371 passed; `ruff check`, frontend type check and build pass |
 
@@ -72,7 +72,7 @@ An earlier run the same day (12:57:22) had one failure, in the M3 test X10. It w
 
 ## 4. Browser checks on real samples
 
-**Pass 22 / 22 (100.0%)**
+**Pass 23 / 23 (100.0%)**
 
 Chrome, driven by a script, against a **copy** of the local database: the five statements uploaded for R3 in [m3-test-cases.md](m3-test-cases.md#5-manual-check-with-the-real-api-paid-about-005-per-statement), with their recorded API responses. The API key was empty. The five had already been approved by the time of this run, so they were set back to pending in the copy. The script is not in the repository, because it needs those local samples.
 
@@ -100,6 +100,7 @@ Chrome, driven by a script, against a **copy** of the local database: the five s
 | U20 | `d1243862`: balances that do not add up | the computed value and the difference are shown for all 8 rows. The statement balance equals the closing row and is not marked. The statement itself prints these numbers; nothing was misread | Pass |
 | U21 | `178d2c77`: page 1 of 4, balances printed once a day | the statement balance is not marked; the closing row is (expected 680.46, printed 1,164.53). Row 16 (no description) and row 19 (two transactions merged) are marked | Pass |
 | U22 | Reasons of a marked cell | open in a box next to the cell, which follows scrolling, does not cover the footer, and closes with Esc or a click elsewhere; Restore works with mouse and keyboard; light, dark and 800 px | Pass |
+| U23 | Colors in `178d2c77` | violet only on the closing balance; rows 16, 18, 19 and 22 teal (“Row may be misread”); text contrast at least 4.5 in both themes | Pass |
 
 The first runs led to these changes: the date order choice (U8; before, all 11 dates had to be retyped), `Ctrl+Enter` (before, 84 Tab presses to the button), a fix for overflow in a narrow window, and a wider table. A screenshot from U18 showed that long batch ids pushed the Waiting column and the Review button out of view; the ids now wrap, and U18 checks the width.
 

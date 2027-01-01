@@ -87,11 +87,12 @@ export const COLUMN_NAMES: Record<RowField, string> = {
 };
 
 /** Highlight color group of a review reason; the most serious one wins. */
-export type ReasonTone = "invalid" | "mismatch" | "unsure";
+export type ReasonTone = "invalid" | "mismatch" | "misread" | "unsure";
 
 export const REASON_TONES: { tone: ReasonTone; name: string }[] = [
   { tone: "invalid", name: "Invalid or missing" },
   { tone: "mismatch", name: "Does not add up" },
+  { tone: "misread", name: "Row may be misread" },
   { tone: "unsure", name: "Reading unsure" },
 ];
 
@@ -100,7 +101,7 @@ const TONE_OF: Record<string, ReasonTone> = {
   required_missing: "invalid",
   balance_mismatch: "mismatch",
   deposit_total_mismatch: "mismatch",
-  row_structure: "mismatch",
+  row_structure: "misread",
 };
 
 export function reasonTone(codes: string[]): ReasonTone | null {

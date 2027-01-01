@@ -60,7 +60,7 @@ Bar / dot colors (not text): success `#03B26C`, warning `#FFB020`, error `#F0445
 | `accent.text` | `#1B64DA` | `#6AA8FF` | Links, active nav text |
 | `accent.soft` | `#E8F3FF` | `#1A2A47` | Active nav bg, secondary button bg |
 | `on.accent` | `#FFFFFF` | `#FFFFFF` | Text on primary button |
-| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up `#8B5CF6`, each with a 14% fill | same on the page image, which stays white; on the dark panel (cells, fields, legend) “does not add up” is `#A78BFA` with a 28% fill, because 14% violet is hard to see there | Bounding boxes on the original document |
+| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up (balances and totals only) `#8B5CF6`, row may be misread (rule 8: no description, debit and credit in one row, no amount, misplaced) `#0D9488`, each with a 14–16% fill | same on the page image, which stays white; on the dark panel (cells, fields, legend) “does not add up” is `#A78BFA` with a 28% fill and “row may be misread” `#2DD4BF` with 24%, because they are hard to see there otherwise | Bounding boxes on the original document |
 
 The original document page in the Review viewer stays **white with dark text in both themes** (it represents paper).
 

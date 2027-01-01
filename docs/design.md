@@ -306,7 +306,7 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Extraction review page.**
 
-- Left: the original image with **word-level highlights** for items that need review, colored by kind of reason (invalid or missing, does not add up, reading unsure); selecting a field scrolls/zooms to its box, and clicking a box selects its field.
+- Left: the original image with **word-level highlights** for items that need review, colored by kind of reason (invalid or missing, does not add up, row may be misread, reading unsure); selecting a field scrolls/zooms to its box, and clicking a box selects its field.
 - Right: editable form for document-level fields; below it a **transaction table** where low-confidence or mismatching cells are highlighted per cell (fallback: per row if cell locations are unavailable).
 - Each field shows the model value, confidence badges, and the reasons. Each transaction cell shows the same two confidences (Information Extract and OCR) in small type under its value; selecting a marked or edited cell opens a small box next to it with the reasons and the model value (closed with Esc or by leaving the cell).
 - Rows can be removed (a footer read as a row), restored and added. An empty date means "the same as the row above".
