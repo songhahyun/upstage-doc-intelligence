@@ -1,6 +1,7 @@
 """Per-document pipeline runner with batch fan-out (bounded concurrency).
 
-Feature: F2 and F5 classification review (M2); F3/F4 extraction and gate (M3).
+Feature: F2 and F5 classification review (M2); F3/F4 extraction and gate (M3);
+F5 extraction review (M4).
 
 Each document is claimed with a conditional status update before work starts, so a
 document is processed by one worker only, and a review decision resumes it exactly once.
@@ -20,10 +21,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from docflow.domain.classification_policy import final_action
 from docflow.domain.enums import LabelSource, ReviewStatus, ReviewType
+from docflow.domain.extraction import ExtractionResult
 from docflow.pipeline.states import DocumentStatus as S
 from docflow.pipeline.steps import classify as classify_step
 from docflow.pipeline.steps import extract as extract_step
 from docflow.pipeline.steps import gate as gate_step
+from docflow.pipeline.steps import review as review_step
 from docflow.storage.blob_store import BlobStore
 from docflow.storage.models import Document, ReviewTask
 from docflow.storage.repositories import documents_repo, review_repo
@@ -154,27 +157,85 @@ class Pipeline:
 
         The caller starts extraction when the result is EXTRACTING.
         """
-        task = session.get(ReviewTask, task_id)
-        if task is None:
-            raise NotFound("Review task not found.")
-        if task.type != ReviewType.CLASSIFICATION:
-            raise Conflict("This is not a classification review task.")
-        if task.status != ReviewStatus.PENDING:
-            raise Conflict("This review task is already closed.")
-
+        doc = self._open_task(session, task_id, ReviewType.CLASSIFICATION)
         target = classify_step.next_status(final_action(label))
-        document_id = task.document_id
-        if not review_repo.close_pending(session, task_id, ReviewStatus.RESOLVED):
-            session.rollback()
-            raise Conflict("This review task is already closed.")
-        if not documents_repo.claim(session, document_id, S.CLASSIFICATION_REVIEW, target):
-            session.rollback()
-            raise Conflict("The document is no longer waiting for classification review.")
-        doc = session.get(Document, document_id)
+        self._close_task(
+            session, task_id, doc.id, ReviewStatus.RESOLVED, S.CLASSIFICATION_REVIEW, target
+        )
         doc.cls_label_final = label
         doc.cls_label_source = LabelSource.HUMAN
         session.commit()
         return target
+
+    def check_extraction(
+        self, session: Session, task_id: str, values: review_step.SubmittedValues
+    ) -> review_step.Review:
+        """Run the value rules on a reviewer's values without saving anything."""
+        doc = self._open_task(session, task_id, ReviewType.EXTRACTION)
+        return review_step.review(self._extracted(doc), values)
+
+    def confirm_extraction(
+        self, session: Session, task_id: str, values: review_step.SubmittedValues
+    ) -> review_step.Review:
+        """Accept a reviewer's values (F5). Commits, unless a value fails format validation.
+
+        Nothing is saved when the returned review is `blocked`.
+        """
+        doc = self._open_task(session, task_id, ReviewType.EXTRACTION)
+        review = review_step.review(self._extracted(doc), values)
+        if review.blocked:
+            return review
+        self._close_task(
+            session, task_id, doc.id, ReviewStatus.RESOLVED, S.EXTRACTION_REVIEW, S.CONFIRMED
+        )
+        review_step.save(session, doc.id, review, blobs=self.blobs)
+        session.commit()
+        return review
+
+    def discard_extraction(self, session: Session, task_id: str) -> None:
+        """Drop a statement whose transactions are all stored already (F1 level 2). Commits."""
+        doc = self._open_task(session, task_id, ReviewType.EXTRACTION)
+        if not review_step.can_discard(doc):
+            raise Conflict("Only a statement whose transactions all exist already can be discarded.")
+        self._close_task(
+            session,
+            task_id,
+            doc.id,
+            ReviewStatus.DISCARDED,
+            S.EXTRACTION_REVIEW,
+            S.DISCARDED_DUPLICATE,
+        )
+        session.commit()
+
+    def _extracted(self, doc: Document) -> ExtractionResult:
+        result = review_step.load_extraction(doc, self.blobs)
+        if result is None:
+            raise Conflict("The extracted values are no longer available.")
+        return result
+
+    @staticmethod
+    def _open_task(session: Session, task_id: str, review_type: ReviewType) -> Document:
+        """The document of a pending task of this type."""
+        task = session.get(ReviewTask, task_id)
+        if task is None:
+            raise NotFound("Review task not found.")
+        if task.type != review_type:
+            raise Conflict(f"This is not a review task of type {review_type.value}.")
+        if task.status != ReviewStatus.PENDING:
+            raise Conflict("This review task is already closed.")
+        return task.document
+
+    @staticmethod
+    def _close_task(
+        session: Session, task_id: str, document_id: str, status: ReviewStatus, current: S, target: S
+    ) -> None:
+        """Close the task and move its document on; only one of two concurrent decisions can."""
+        if not review_repo.close_pending(session, task_id, status):
+            session.rollback()
+            raise Conflict("This review task is already closed.")
+        if not documents_repo.claim(session, document_id, current, target):
+            session.rollback()
+            raise Conflict("The document is no longer waiting for this review.")
 
     def retry(self, session: Session, document_id: str) -> S:
         """Move a FAILED document back to the stage that failed. Commits.

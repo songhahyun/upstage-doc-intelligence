@@ -302,13 +302,18 @@ A document passes the gate only if no field/cell needs review. Otherwise an `ext
 
 **Extraction review page.**
 
-- Left: the original image with **word-level highlights** for items with `needs_review`, colored by reason; clicking a field scrolls/zooms to its box.
+- Left: the original image with **word-level highlights** for items that need review, colored by kind of reason (invalid or missing, does not add up, reading unsure); selecting a field scrolls/zooms to its box, and clicking a box selects its field.
 - Right: editable form for document-level fields; below it a **transaction table** where low-confidence or mismatching cells are highlighted per cell (fallback: per row if cell locations are unavailable).
 - Each field shows the model value, confidence badges, and the reasons.
-- Duplicate banner (F1) is shown at the top when a preliminary duplicate was found.
-- Actions: **Confirm** (`POST /api/review/tasks/{id}/extraction`, body = full corrected values + `confirm: true`) and **Discard** (content-duplicate only).
-- The server re-runs F4 validators on submitted values; the reviewer cannot confirm values that fail format validation.
-- Edited fields set `human_edited = true`; these feed the field correction rate (F9).
+- Rows can be removed (a footer read as a row), restored and added. An empty date means "the same as the row above".
+- When the day and month order of the dates is unclear (rule 4), the reviewer picks it once for the whole statement.
+- Duplicate banner (F1) is shown at the top when a preliminary duplicate was found (M5, with the detection).
+- Actions, all `POST /api/review/tasks/{id}/extraction`: `{"action": "check", "values"}` validates without saving and runs after every edit; `{"action": "confirm", "values"}` takes the full corrected values; `{"action": "discard"}` is allowed for a `content_full` duplicate only.
+- The server re-runs rules 4–8 of F4 on submitted values (rules 1–3 are about how the page was read). The reviewer cannot confirm values that fail format validation (rule 4). The other rules only warn, because some statements really print such values.
+- Edited fields set `human_edited = true`; these feed the field correction rate (F9). The gate's flags are kept.
+- Confirmed values go to the temporary blob store (`extractions/<document_id>.confirmed.json`) for F7; the database gets the masked display values only.
+- Unsaved edits are kept in the browser tab (`sessionStorage`) until the task is decided.
+- Once the raw values have expired (`BLOB_TTL_HOURS`), the task can no longer be confirmed.
 
 **Acceptance criteria.** Reviewer can resolve a task using only keyboard and mouse; confirmed values replace model values before persistence; resolved tasks disappear from the pending queue; refresh does not lose state.
 
@@ -417,7 +422,7 @@ Pending vs. resolved review counts are shown separately so the report can be vie
 | GET | `/api/review/tasks` | review queue (F5) |
 | GET | `/api/review/tasks/{id}` | task detail with fields, boxes, reasons |
 | POST | `/api/review/tasks/{id}/classification` | resolve classification review |
-| POST | `/api/review/tasks/{id}/extraction` | confirm or discard extraction review |
+| POST | `/api/review/tasks/{id}/extraction` | check, confirm or discard extraction review |
 | GET | `/api/batches/{id}/report` | metrics + cost (F9) |
 | POST | `/api/batches/{id}/report/narrative` | (re)generate Solar narrative |
 
@@ -475,8 +480,8 @@ Target: a public demo on a PaaS such as Render (milestone M9). Such platforms gi
 | M1 | Skeleton, upload, dedupe | F1 (file level) | Batch upload works; duplicate file alert end-to-end with no API call |
 | M2 | Classification and review | F2, F5 (classification) | Low-confidence documents reach the queue and resume after labeling |
 | M3 | Extraction and gate | F3, F4 | Fixture-based extraction and all gate rules tested |
-| M4 | Extraction review UI | F5 (extraction) | Highlights, edit, confirm, discard working on real samples |
-| M5 | Persistence, masking, content dedupe | F6, F7, F1 (content level) | Re-upload adds zero rows; privacy scan test passes |
+| M4 | Extraction review UI | F5 (extraction) | Highlights, edit and confirm working on real samples; discard working on test data |
+| M5 | Persistence, masking, content dedupe | F6, F7, F1 (content level) | Re-upload adds zero rows; privacy scan test passes; duplicate banner and discard working on real samples |
 | M6 | Usage and cost | F8 | `api_calls` complete; cost totals verified against hand calculation |
 | M7 | Report and dashboard | F9 | Metrics, charts, Solar narrative with graceful fallback |
 | M8 | Evals and polish | — | Threshold sweep results in README, demo GIF, limitations section |

@@ -90,6 +90,70 @@ export interface ReviewTask {
   document: DocumentDetail;
 }
 
+export type StatementField = "owner_name" | "account_number" | "balance" | "deposit_amount" | "bank_name";
+export type RowField = "row_type" | "date" | "description" | "debit" | "credit" | "balance";
+
+export interface ValueFlag {
+  code: string;
+  detail: string;
+}
+
+/** A value with its evidence; `value` is unmasked. */
+export interface ExtractedValue<Name extends string = string> {
+  name: Name;
+  value: string;
+  ie_confidence: "high" | "low" | null;
+  ocr_confidence: number | null;
+  page: number | null;
+  boxes: [number, number, number, number][]; // x0, y0, x1, y1, 0–1 of the page
+  flags: ValueFlag[];
+}
+
+export interface ExtractedRow {
+  index: number;
+  date_carried: boolean; // no date printed: `date` is empty and the row takes the one above
+  cells: ExtractedValue<RowField>[];
+}
+
+export interface Extraction {
+  fields: ExtractedValue<StatementField>[];
+  rows: ExtractedRow[];
+}
+
+/** `extraction` is set while an extraction task is pending and its values have not expired. */
+export interface ReviewTaskDetail extends ReviewTask {
+  extraction: Extraction | null;
+  can_discard: boolean;
+}
+
+export type StatementRowInput = Record<RowField, string> & { source_row: number | null };
+
+export interface StatementValues {
+  fields: Record<StatementField, string>;
+  rows: StatementRowInput[];
+  dayfirst: boolean | null; // how to read 03/05/2018; null: let the server decide
+}
+
+export type ExtractionDecision =
+  | { action: "check" | "confirm"; values: StatementValues }
+  | { action: "discard" };
+
+export interface ValueIssue extends ValueFlag {
+  path: string; // "balance" or "transactions[3].credit", counting the submitted rows
+  blocking: boolean;
+}
+
+export interface ExtractionCheck {
+  issues: ValueIssue[];
+  balances_checked: number;
+  date_order_unclear: boolean;
+}
+
+export interface ExtractionDecisionResult {
+  document_status: string;
+  check: ExtractionCheck | null;
+}
+
 export interface ClassificationDecisionResult {
   task: ReviewTask;
   document_status: string;

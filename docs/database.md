@@ -105,7 +105,7 @@ One row per external call attempt, including retries and failures (F8). M1 only 
 
 ### `review_tasks`
 
-Work a person must do on a document (F5). M2 creates `classification` tasks; M3 creates `extraction` tasks (resolved from M4).
+Work a person must do on a document (F5). M2 creates `classification` tasks; M3 creates `extraction` tasks, resolved by extraction review (M4).
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|
@@ -121,7 +121,9 @@ Constraint: unique partial index `uq_review_tasks_pending` on (`document_id`, `t
 
 ### `extracted_fields`
 
-One extracted statement field or transaction cell with its evidence (F3, F4). Empty values are stored too, and a re-run replaces the document's rows. Raw values stay in the temporary blob store (`extractions/<document_id>.json`).
+One extracted statement field or transaction cell with its evidence (F3, F4). Empty values are stored too, and a re-run replaces the document's rows. Raw values stay in the temporary blob store (`extractions/<document_id>.json`; after review also `extractions/<document_id>.confirmed.json`).
+
+Extraction review (M4) replaces `value_display` with the confirmed value and keeps the flags and `needs_review` of the gate. A row the reviewer removed stays with empty values; a row they added gets the next free `row_index`, so the printed order is only in the confirmed blob.
 
 | Column | Type | Null | Key | Description |
 |---|---|---|---|---|
@@ -138,8 +140,8 @@ One extracted statement field or transaction cell with its evidence (F3, F4). Em
 | `grounded` | boolean | yes | | value matches the OCR text; null when not checked (empty, carried-down date, `row_type`) |
 | `validation_flags_json` | JSON | no | | why it needs review: `[{"code", "detail"}]`; codes as in `review_tasks.reasons_json` |
 | `needs_review` | boolean | no | | true when any flag is set |
-| `human_edited` | boolean | no | | set by extraction review (M4) |
-| `reviewed_at` | datetime (UTC) | yes | | set by extraction review (M4) |
+| `human_edited` | boolean | no | | the reviewer changed this value |
+| `reviewed_at` | datetime (UTC) | yes | | when the document was confirmed; set on all its values |
 
 ## Planned tables
 

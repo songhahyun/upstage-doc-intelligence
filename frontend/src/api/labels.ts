@@ -1,5 +1,5 @@
 // Display names for classification labels and review reasons (F2/F5).
-import type { Classification, ClassificationLabel } from "./types";
+import type { Classification, ClassificationLabel, RowField, StatementField } from "./types";
 
 export const LABEL_CHOICES: { label: ClassificationLabel; name: string; hint: string }[] = [
   { label: "bank_statement", name: "Bank statement", hint: "Continues to information extraction" },
@@ -61,4 +61,43 @@ export function shownClass(cls: Classification | null): string | null {
  * model's label, not necessarily the one shown). */
 export function shownConfidence(cls: Classification | null): number | null {
   return cls && cls.label_source !== "human" ? cls.confidence : null;
+}
+
+export const FIELD_NAMES: Record<StatementField, string> = {
+  owner_name: "Account holder",
+  account_number: "Account number",
+  balance: "Balance",
+  deposit_amount: "Total deposits",
+  bank_name: "Bank name",
+};
+
+export const COLUMN_NAMES: Record<RowField, string> = {
+  row_type: "Row type",
+  date: "Date",
+  description: "Description",
+  debit: "Debit",
+  credit: "Credit",
+  balance: "Balance",
+};
+
+/** Highlight color group of a review reason; the most serious one wins. */
+export type ReasonTone = "invalid" | "mismatch" | "unsure";
+
+export const REASON_TONES: { tone: ReasonTone; name: string }[] = [
+  { tone: "invalid", name: "Invalid or missing" },
+  { tone: "mismatch", name: "Does not add up" },
+  { tone: "unsure", name: "Reading unsure" },
+];
+
+const TONE_OF: Record<string, ReasonTone> = {
+  invalid_format: "invalid",
+  required_missing: "invalid",
+  balance_mismatch: "mismatch",
+  deposit_total_mismatch: "mismatch",
+  row_structure: "mismatch",
+};
+
+export function reasonTone(codes: string[]): ReasonTone | null {
+  const tones = codes.map((c) => TONE_OF[c] ?? "unsure");
+  return REASON_TONES.find((t) => tones.includes(t.tone))?.tone ?? null;
 }

@@ -30,8 +30,7 @@ def prepare_rows(
     rows: list[dict], parse_amount: Callable[[object], Decimal | None]
 ) -> list[dict]:
     """Return new row dicts with `row_type` set and missing dates carried down."""
-    out: list[dict] = []
-    last_date: object = None
+    typed: list[dict] = []
     for row in rows:
         # An unreadable amount ("13:00") still means that money moved.
         moved = any(
@@ -41,7 +40,19 @@ def prepare_rows(
         label = " ".join(
             str(row.get(k)) for k in ("date", "description") if not _is_blank(row.get(k))
         )
-        new = {**row, "row_type": infer_row_type(row.get("row_type"), label, moved)}
+        typed.append({**row, "row_type": infer_row_type(row.get("row_type"), label, moved)})
+    return carry_dates(typed)
+
+
+def carry_dates(rows: list[dict]) -> list[dict]:
+    """Return new row dicts where a transaction without a date takes the one above it.
+
+    Row types are kept, so this also suits rows a reviewer has corrected.
+    """
+    out: list[dict] = []
+    last_date: object = None
+    for row in rows:
+        new = dict(row)
         has_amount = any(not _is_blank(row.get(k)) for k in ("debit", "credit", "balance"))
         if new["row_type"] == "transaction":
             # a row with no amount (a footer read as a row) gets no date: a carried
@@ -55,9 +66,13 @@ def prepare_rows(
     return out
 
 
-def to_transactions(rows: list[dict]) -> list[Transaction]:
-    """Typed rows for the arithmetic checks; unreadable values become None (rule 4 flags them)."""
-    dayfirst = detect_dayfirst(row.get("date") for row in rows)
+def to_transactions(rows: list[dict], *, dayfirst: bool | None = None) -> list[Transaction]:
+    """Typed rows for the arithmetic checks; unreadable values become None (rule 4 flags them).
+
+    `dayfirst` is a reviewer's answer; without one the order is detected from the dates.
+    """
+    if dayfirst is None:
+        dayfirst = detect_dayfirst(row.get("date") for row in rows)
     return [
         Transaction(
             date=parse_date(row.get("date"), dayfirst=dayfirst),

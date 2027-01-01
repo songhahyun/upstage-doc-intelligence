@@ -116,7 +116,9 @@ def test_uncertain_results_reach_the_review_queue(client, upstage, extractions, 
     assert task["reasons"] == reasons
     assert task["document"]["id"] == doc["id"]
     assert doc["pending_review_task_id"] == task["id"]
-    assert client.get(f"/api/review/tasks/{task['id']}").json() == task
+    assert client.get(f"/api/review/tasks/{task['id']}").json() == {
+        **task, "extraction": None, "can_discard": False,
+    }
 
 
 def test_no_text_response_counts_as_a_successful_call(client, app, upstage):

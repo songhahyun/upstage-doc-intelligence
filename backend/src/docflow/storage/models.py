@@ -98,6 +98,15 @@ class Document(Base):
     batch: Mapped[Batch] = relationship(back_populates="documents")
     duplicate_of: Mapped[Document | None] = relationship(remote_side=[id])
 
+    @property
+    def blobs_available(self) -> bool:
+        """Are the image and the raw extraction still within their lifetime?"""
+        return (
+            self.blob_path is not None
+            and self.blob_expires_at is not None
+            and self.blob_expires_at > utcnow()
+        )
+
 
 class ApiCall(Base):
     """One row per external call attempt (F8). M1 only reads it for cost saved."""

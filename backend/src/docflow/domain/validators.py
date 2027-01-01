@@ -192,12 +192,18 @@ def _amount_problem(name: str, value: object) -> str | None:
     return None
 
 
-def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
+ORDER_UNCLEAR = "day and month order unclear"
+
+
+def check_formats(
+    fields: dict, rows: list[dict], *, dayfirst: bool | None = None
+) -> dict[str, str]:
     """Rule 4: printed values that do not have the shape their field needs.
 
     Empty values pass here (rule 5 covers required ones). Dates are checked on
     transaction rows only: a balance row prints a label there ("End"), and a
-    carried-down date was copied from a row that already passed.
+    carried-down date was copied from a row that already passed. `dayfirst` is a
+    reviewer's answer; without one the order is detected from the dates.
     """
     problems: dict[str, str] = {}
     owner = fields.get("owner_name")
@@ -211,7 +217,8 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
     for name in _AMOUNT_FIELDS:
         if problem := _amount_problem(name, fields.get(name)):
             problems[name] = problem
-    dayfirst = detect_dayfirst(row.get("date") for row in rows)
+    if dayfirst is None:
+        dayfirst = detect_dayfirst(row.get("date") for row in rows)
     for i, row in enumerate(rows):
         for col in _ROW_AMOUNTS:
             if problem := _amount_problem(col, row.get(col)):
@@ -225,6 +232,6 @@ def check_formats(fields: dict, rows: list[dict]) -> dict[str, str]:
         ):
             unclear = dayfirst is None and has_ambiguous_order(date)
             problems[f"transactions[{i}].date"] = (
-                "day and month order unclear" if unclear else "date not readable"
+                ORDER_UNCLEAR if unclear else "date not readable"
             )
     return problems

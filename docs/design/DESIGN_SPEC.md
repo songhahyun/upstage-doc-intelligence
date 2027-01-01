@@ -60,7 +60,7 @@ Bar / dot colors (not text): success `#03B26C`, warning `#FFB020`, error `#F0445
 | `accent.text` | `#1B64DA` | `#6AA8FF` | Links, active nav text |
 | `accent.soft` | `#E8F3FF` | `#1A2A47` | Active nav bg, secondary button bg |
 | `on.accent` | `#FFFFFF` | `#FFFFFF` | Text on primary button |
-| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review: outline `#FFB020`, fill `rgba(255,176,32,0.14)` | same | Bounding boxes on the original document |
+| Highlight box (doc viewer) | outline `#90C2FF`, fill `rgba(49,130,246,0.08)`; needs review, by kind of reason: reading unsure `#FFB020`, invalid or missing `#F04452`, does not add up `#8B5CF6`, each with a 14% fill | same | Bounding boxes on the original document |
 
 The original document page in the Review viewer stays **white with dark text in both themes** (it represents paper).
 
@@ -139,10 +139,10 @@ Flow: Upload → (Start extraction) → Progress → (auto / “See results so f
 ### 4. Review & edit
 Only bank statements reach this screen for field review (class reviews use a simpler “Set class” flow).
 - Top bar: back to summary, file name, meta (Bank statement · n fields need review), document pager (“1 of 2”, prev / next).
-- **Left: original document viewer** — zoom control, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review in warning color. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
+- **Left: original document viewer** — zoom control, “Show all boxes” toggle, page render with bounding-box highlights per extracted field (account holder, account number, balance, total deposits, bank name, and each transaction cell), drawn from the IE word boxes; boxes that need review are colored by kind of reason, with a legend. A value that is not printed has no box. Selecting a field on the right scrolls/highlights its box (and vice-versa). The page stays white in dark mode.
 - **Right: Extracted fields panel** — filter chips `All 5` / `Needs review 2`; fields: Account holder, Account number, Balance, Total deposits, Bank name — each with label, IE confidence (`high` / `low`), OCR confidence %, editable input. Fields that need review get warning tint + the reason (e.g. “Value differs from the OCR text”, “Total deposits differ from the sum of credits”).
-- **Transactions** row: row count, validation result (“running balance matches”), number of cells that need review, **Edit table** → opens an editable grid (row type, date, description, debit, credit, balance) with per-row balance check.
-- Footer: **Discard** (only when every transaction already exists), **Approve & next** (primary; blocked while a value fails format validation).
+- **Transactions** row: row count, validation result (“running balance matches”), then the editable table (row type, date, description, debit, credit, balance) in the same panel, so the image stays visible. Cells are marked one by one; a line above the table shows the confidence and reasons of the selected cell. Rows can be removed, restored and inserted.
+- Footer: **Discard** (only when every transaction already exists), **Undo all changes**, **Approve & next** (primary, `Ctrl+Enter`; blocked while a value fails format validation).
 
 ### 5. History
 - Title + summary (“1,284 documents across 62 batches in the last 30 days”).
@@ -168,7 +168,7 @@ Only bank statements reach this screen for field review (class reviews use a sim
 
 ## 4. Known gaps (fix while implementing)
 
-1. The **Edit table** (transactions grid) view is not designed yet — build it as a modal or full-width panel using the `DataTable` style from History, with inline-editable cells and a per-row balance check.
+1. The previews show an **Edit table** button; the table is edited in place instead (§3.4).
 2. **History** sample rows predate the classify/IE split — apply the rule in §3.5.
 3. **Upload** document-type chips: with automatic Classify, keep `Auto-detect` as default; a manual pick should act as a class hint/override.
 4. **Review queue** nav item has no dedicated screen yet — reuse the Summary “Needs your attention” list across all batches.
